@@ -59,7 +59,7 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
-
+TESSERACT_CMD = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 ROOT_URLCONF = 'zeta.urls'
 CRISPY_TEMPLATE_PACK = 'bootstrap4'
 TEMPLATES = [
