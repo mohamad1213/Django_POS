@@ -46,7 +46,7 @@ INSTALLED_APPS = [
     'authentication',
     'sweetify'
 ]
-OCR_SPACE_API_KEY = os.getenv("OCR_SPACE_API_KEY", "K84640491688957")
+OCR_SPACE_API_KEY = os.getenv("OCR_SPACE_API_KEY")
 SWEETIFY_SWEETALERT_LIBRARY = 'sweetalert2'
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -59,7 +59,7 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
-TESSERACT_CMD = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+TESSERACT_CMD = os.getenv("TESSERACT_CMD", "")
 ROOT_URLCONF = 'zeta.urls'
 CRISPY_TEMPLATE_PACK = 'bootstrap4'
 TEMPLATES = [
@@ -84,7 +84,6 @@ WSGI_APPLICATION = 'zeta.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/4.0/ref/settings/#databases
 
-DATABASE_URL = 'postgresql://postgres:aSkLFmBFFBUTcTtiIprzLvZOAuUqAbZX@monorail.proxy.rlwy.net:15409/railway'
 DATABASES = {
     "default": {
         "ENGINE": os.getenv("DB_ENGINE", "django.db.backends.sqlite3"),
