@@ -10,12 +10,15 @@ from .forms import CustomerForm
 import logging
 logger = logging.getLogger(__name__)
 
+@login_required(login_url="/accounts/login/")
 @require_POST
 def create_customer_ajax(request):
     logger.debug("AJAX create customer POST keys: %s", list(request.POST.keys()))
     form = CustomerForm(request.POST)
     if form.is_valid():
-        customer = form.save()
+        customer = form.save(commit=False)
+        customer.owner = request.user
+        customer.save()
         # label yang tampil di select — pakai first_name atau string representasi model
         label = getattr(customer, 'first_name', str(customer))
         return JsonResponse({'success': True, 'id': customer.id, 'label': label})

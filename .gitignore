@@ -2,7 +2,6 @@
 __pycache__/
 *.py[cod]
 *$py.class
-u
 
 sqlite3
 db.sqlite3
@@ -10,9 +9,9 @@ data.json
 # C extensions
 *.so
 .venv
-static/
-staticfiles_live/
-staticfiles/
+static
+staticfiles_live
+staticfiles
 # Distribution / packaging
 .Python
 build/

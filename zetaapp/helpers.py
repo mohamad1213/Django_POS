@@ -11,7 +11,7 @@ def _safe_decimal(value, default=Decimal('0.00')):
     except (InvalidOperation, TypeError, ValueError):
         return default
 
-def profit_today_value():
+def profit_today_value(user=None):
     """
     Kembalikan total 'profit hari ini' berdasarkan field tabungan_total jika ada.
     Fallback: kalau tidak ada tabungan_total, hitung per-record:
@@ -25,6 +25,8 @@ def profit_today_value():
         qs = Profito2.objects.filter(tanggal__date=today)
     except Exception:
         qs = Profito2.objects.filter(tanggal=today)
+    if user is not None:
+        qs = qs.filter(owner=user)
     # Jika model punya field tabungan_total -> agregasi di DB (paling efisien)
     if hasattr(Profito2, 'tabungan_total'):
         agg = qs.aggregate(total=Sum('tabungan_total'))

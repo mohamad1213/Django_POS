@@ -3,6 +3,7 @@ from io import BytesIO
 from django.template.loader import get_template
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from django.db.models import Sum
 import sweetify
@@ -212,9 +213,10 @@ def render_to_pdf(template_src, context_dict={}):
 	if not pdf.err:
 		return HttpResponse(result.getvalue(), content_type='application/pdf')
 	return None
-class ViewPDF(View):
+class ViewPDF(LoginRequiredMixin, View):
+    login_url = "/accounts/login/"
     def get(self, request, afkiran_id, *args, **kwargs,):
-        afkiran = get_object_or_404(Afkiran, id=afkiran_id)
+        afkiran = get_object_or_404(Afkiran, id=afkiran_id, owner=request.user)
         details = AfkiranDetail.objects.filter(afkiran=afkiran, quantity__gt=0)
 
         data = {

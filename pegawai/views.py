@@ -24,11 +24,13 @@ from .models import Pegawai, Gaji, Absensi, PekerjaanBorongan
 # # 1️⃣ Menampilkan daftar pegawai
 @login_required(login_url='/accounts/login/')
 def daftar_pegawai(request):
-    pegawai_list = Pegawai.objects.all()
+    pegawai_list = Pegawai.objects.filter(owner=request.user)
     if request.method == "POST":
         form = PegawaiForm(request.POST)
         if form.is_valid():
-            form.save()
+            pegawai = form.save(commit=False)
+            pegawai.owner = request.user
+            pegawai.save()
             return redirect('pegawai:daftar_pegawai')
     else:
         form = PegawaiForm()
@@ -37,12 +39,14 @@ def daftar_pegawai(request):
 # 2️⃣ Tambah pegawai baru
 @login_required(login_url='/accounts/login/')
 def edit_pegawai(request, pegawai_id):
-    pegawai = get_object_or_404(Pegawai, id=pegawai_id)
+    pegawai = get_object_or_404(Pegawai, id=pegawai_id, owner=request.user)
 
     if request.method == "POST":
         form = PegawaiForm(request.POST, instance=pegawai)
         if form.is_valid():
-            form.save()
+            obj = form.save(commit=False)
+            obj.owner = request.user
+            obj.save()
             return redirect('pegawai:daftar_pegawai')  # Refresh halaman setelah update
     else:
         form = PegawaiForm(instance=pegawai)
@@ -54,54 +58,63 @@ def edit_pegawai(request, pegawai_id):
 # 4️⃣ Hapus pegawai
 @login_required(login_url='/accounts/login/')
 def hapus_pegawai(request, pegawai_id):
-    pegawai = get_object_or_404(Pegawai, id=pegawai_id)
+    pegawai = get_object_or_404(Pegawai, id=pegawai_id, owner=request.user)
     if request.method == "POST":
         pegawai.delete()
-        return redirect('daftar_pegawai')
+        return redirect('pegawai:daftar_pegawai')
     return render(request, 'pegawai/pegawai/hapus_pegawai.html', {'pegawai': pegawai})
 
 # 5️⃣ Detail pegawai
 @login_required(login_url='/accounts/login/')
 def detail_pegawai(request, pegawai_id):
-    pegawai = get_object_or_404(Pegawai, id=pegawai_id)
+    pegawai = get_object_or_404(Pegawai, id=pegawai_id, owner=request.user)
     return render(request, 'pegawai/pegawai/detail_pegawai.html', {'pegawai': pegawai})
 
+@login_required(login_url='/accounts/login/')
 def absensi(request):
-    absensi_list = Absensi.objects.all()
+    absensi_list = Absensi.objects.filter(owner=request.user)
     if request.method == "POST":
-        form = AbsensiForm(request.POST)
+        form = AbsensiForm(request.POST, user=request.user)
         if form.is_valid():
-            form.save()
+            obj = form.save(commit=False)
+            obj.owner = request.user
+            obj.save()
             return redirect("pegawai:absensi")
     else:
-        form = AbsensiForm()
+        form = AbsensiForm(user=request.user)
     return render(request, 'pegawai/gaji/absensi.html', {'absensi_list': absensi_list,'form': form})
+
+@login_required(login_url='/accounts/login/')
 def absensi_update(request, pk):
-    absensi = get_object_or_404(Absensi, pk=pk)
+    absensi = get_object_or_404(Absensi, pk=pk, owner=request.user)
     if request.method == "POST":
-        form = AbsensiForm(request.POST, instance=absensi)
+        form = AbsensiForm(request.POST, instance=absensi, user=request.user)
         if form.is_valid():
-            form.save()
+            obj = form.save(commit=False)
+            obj.owner = request.user
+            obj.save()
             return redirect("absensi_list")
     else:
-        form = AbsensiForm(instance=absensi)
+        form = AbsensiForm(instance=absensi, user=request.user)
     return render(request, "absensi_form.html", {"form": form})
 
+@login_required(login_url='/accounts/login/')
 def absensi_delete(request, pk):
-    absensi = get_object_or_404(Absensi, pk=pk)
+    absensi = get_object_or_404(Absensi, pk=pk, owner=request.user)
     if request.method == "POST":
         absensi.delete()
         return redirect("absensi_list")
     return render(request, "absensi_confirm_delete.html", {"absensi": absensi})
 
 
+@login_required(login_url='/accounts/login/')
 def rekap_absensi_view(request):
     form = FilterAbsensiForm(request.GET or None)  # Form filter tanggal
     today = date.today()
     minggu_mulai = today - timedelta(days=today.weekday())  # Senin
     minggu_selesai = minggu_mulai + timedelta(days=5)  # Sabtu
 
-    pegawai_list = Pegawai.objects.all()
+    pegawai_list = Pegawai.objects.filter(owner=request.user)
 
     rekapitulasi = []
     for pegawai in pegawai_list:
@@ -119,7 +132,7 @@ def rekap_absensi_view(request):
         tanggal_selesai = tanggal_mulai + timedelta(days=6)  # Ambil 1 minggu
 
         # Ambil data absensi dalam rentang tanggal
-        absensi_list = Absensi.objects.filter(tanggal__range=[tanggal_mulai, tanggal_selesai]).order_by('tanggal')
+        absensi_list = Absensi.objects.filter(owner=request.user, tanggal__range=[tanggal_mulai, tanggal_selesai]).order_by('tanggal')
 
         # Mengelompokkan absensi berdasarkan minggu
         for absensi in absensi_list:
@@ -137,6 +150,7 @@ def rekap_absensi_view(request):
     }
     return render(request, 'pegawai/gaji/rekap_absensi.html', context)
 
+@login_required(login_url='/accounts/login/')
 def rekap_gaji(request):
     # Mendapatkan periode minggu ini
     today = now().date()
@@ -144,7 +158,7 @@ def rekap_gaji(request):
     minggu_selesai = minggu_mulai + timedelta(days=6)  # Minggu minggu ini
 
     # Pegawai harian
-    pegawai_harian = Pegawai.objects.filter(posisi="Harian")
+    pegawai_harian = Pegawai.objects.filter(owner=request.user, posisi="Harian")
     gaji_harian_list = []
     for pegawai in pegawai_harian:
         total_hadir = Absensi.objects.filter(
@@ -160,7 +174,7 @@ def rekap_gaji(request):
         })
 
     # Pegawai borongan
-    pegawai_borongan = Pegawai.objects.filter(posisi="Borongan")
+    pegawai_borongan = Pegawai.objects.filter(owner=request.user, posisi="Borongan")
     gaji_borongan_list = []
     for pegawai in pegawai_borongan:
         pekerjaan = PekerjaanBorongan.objects.filter(
@@ -185,74 +199,90 @@ def rekap_gaji(request):
     return render(request, "pegawai/gaji/rekap_gaji.html", context)
 
 # ✅ Gaji Mingguan
+@login_required(login_url='/accounts/login/')
 def gaji_list(request):
-    gaji = Gaji.objects.all()
+    gaji = Gaji.objects.filter(owner=request.user)
     return render(request, "gaji_list.html", {"gaji": gaji})
 
+@login_required(login_url='/accounts/login/')
 def gaji_create(request):
     if request.method == "POST":
-        form = GajiForm(request.POST)
+        form = GajiForm(request.POST, user=request.user)
         if form.is_valid():
             gaji = form.save(commit=False)
+            gaji.owner = request.user
             gaji.save()  # Menghitung total_hadir & total_gaji otomatis
             return redirect("gaji_list")
     else:
-        form = GajiForm()
+        form = GajiForm(user=request.user)
     return render(request, "gaji_form.html", {"form": form})
 
+@login_required(login_url='/accounts/login/')
 def gaji_update(request, pk):
-    gaji = get_object_or_404(Gaji, pk=pk)
+    gaji = get_object_or_404(Gaji, pk=pk, owner=request.user)
     if request.method == "POST":
-        form = GajiForm(request.POST, instance=gaji)
+        form = GajiForm(request.POST, instance=gaji, user=request.user)
         if form.is_valid():
-            form.save()
+            obj = form.save(commit=False)
+            obj.owner = request.user
+            obj.save()
             return redirect("gaji_list")
     else:
-        form = GajiForm(instance=gaji)
+        form = GajiForm(instance=gaji, user=request.user)
     return render(request, "gaji_form.html", {"form": form})
 
+@login_required(login_url='/accounts/login/')
 def gaji_delete(request, pk):
-    gaji = get_object_or_404(Gaji, pk=pk)
+    gaji = get_object_or_404(Gaji, pk=pk, owner=request.user)
     if request.method == "POST":
         gaji.delete()
         return redirect("gaji_list")
     return render(request, "gaji_confirm_delete.html", {"gaji": gaji})
 # ✅ Gaji Borongan
+@login_required(login_url='/accounts/login/')
 def gaji_borongan_list(request):
-    gaji_borongan = GajiBorongan.objects.all()
+    gaji_borongan = GajiBorongan.objects.filter(owner=request.user)
     return render(request, "gaji_borongan_list.html", {"gaji_borongan": gaji_borongan})
 
+@login_required(login_url='/accounts/login/')
 def gaji_borongan_create(request):
     if request.method == "POST":
-        form = GajiBoronganForm(request.POST)
+        form = GajiBoronganForm(request.POST, user=request.user)
         if form.is_valid():
-            form.save()
+            obj = form.save(commit=False)
+            obj.owner = request.user
+            obj.save()
             return redirect("gaji_borongan_list")
     else:
-        form = GajiBoronganForm()
+        form = GajiBoronganForm(user=request.user)
     return render(request, "gaji_borongan_form.html", {"form": form})
 
+@login_required(login_url='/accounts/login/')
 def gaji_borongan_update(request, pk):
-    gaji_borongan = get_object_or_404(GajiBorongan, pk=pk)
+    gaji_borongan = get_object_or_404(GajiBorongan, pk=pk, owner=request.user)
     if request.method == "POST":
-        form = GajiBoronganForm(request.POST, instance=gaji_borongan)
+        form = GajiBoronganForm(request.POST, instance=gaji_borongan, user=request.user)
         if form.is_valid():
-            form.save()
+            obj = form.save(commit=False)
+            obj.owner = request.user
+            obj.save()
             return redirect("gaji_borongan_list")
     else:
-        form = GajiBoronganForm(instance=gaji_borongan)
+        form = GajiBoronganForm(instance=gaji_borongan, user=request.user)
     return render(request, "gaji_borongan_form.html", {"form": form})
 
+@login_required(login_url='/accounts/login/')
 def gaji_borongan_delete(request, pk):
-    gaji_borongan = get_object_or_404(GajiBorongan, pk=pk)
+    gaji_borongan = get_object_or_404(GajiBorongan, pk=pk, owner=request.user)
     if request.method == "POST":
         gaji_borongan.delete()
         return redirect("gaji_borongan_list")
     return render(request, "gaji_borongan_confirm_delete.html", {"gaji_borongan": gaji_borongan})
 
 
+@login_required(login_url='/accounts/login/')
 def generate_slip_gaji(request, gaji_id):
-    gaji = get_object_or_404(Gaji, id=gaji_id)
+    gaji = get_object_or_404(Gaji, id=gaji_id, owner=request.user)
     pegawai = gaji.pegawai  # Ambil data pegawai
 
     response = HttpResponse(content_type='application/pdf')

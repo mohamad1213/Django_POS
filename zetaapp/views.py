@@ -1,6 +1,7 @@
 from babel import localedata
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import HttpResponseRedirect, JsonResponse, HttpResponse
 import openpyxl
 from datetime import datetime, date, time, timedelta
@@ -61,12 +62,13 @@ def transaksi_history(request):
     return render(request, 'transaksi/transaksi_history.html', context)
 
 
+@login_required(login_url="/accounts/login/")
 @require_GET
 def product_search_api(request):
     q = request.GET.get('q', '').strip()
     results = []
     if q:
-        products = Product.objects.filter(name__icontains=q)[:20] | Product.objects.filter(sku__icontains=q)[:20]
+        products = Product.objects.filter(owner=request.user).filter(Q(name__icontains=q) | Q(sku__icontains=q))[:20]
         for p in products:
             results.append({'id': p.id, 'text': f'{p.sku} — {p.name}'})
     return JsonResponse({'results': results})
@@ -160,6 +162,7 @@ def stockin_delete(request, pk):
         return redirect("stockin_list")
     return redirect("stockin_list")
 
+@login_required(login_url="/accounts/login/")
 def stockin_update(request, pk):
     si = get_object_or_404(StockIn, pk=pk)
     if request.method == "POST":
@@ -368,6 +371,7 @@ def profit_create(request): # Nama view baru
             
             for instance in instances:
                 # 3. Masukkan data global ke setiap instance Formset
+                instance.owner = request.user
                 instance.solar = global_data['solar']
                 instance.karung = global_data['karung']
                 instance.ongkos_kirim = global_data['ongkos_kirim']
@@ -406,8 +410,8 @@ def profit_create(request): # Nama view baru
 def profit(request):
     from purchases.models import PurchaseDetail, Purchase
     from decimal import Decimal
-    data = Profito2.objects.all().select_related('purchase').order_by('-tanggal')
-    profit_today = profit_today_value()
+    data = Profito2.objects.filter(owner=request.user).select_related('purchase').order_by('-tanggal')
+    profit_today = profit_today_value(user=request.user)
     formatted = format_currency(profit_today, 'IDR', locale='id_ID')
     datenow = timezone.now().strftime("%d-%m-%Y")
 
@@ -514,15 +518,16 @@ def profit(request):
     }
     return render(request, 'profit/profit.html', context)
 
+@login_required(login_url="/accounts/login/")
 def UpdatePr(request, pk):
-    data = get_object_or_404(Profito2, pk=pk)
+    data = get_object_or_404(Profito2, pk=pk, owner=request.user)
 
     if request.method == 'POST':
         form = ProfitForms(request.POST, instance=data)
         if form.is_valid():
             # Simpan sementara untuk memanipulasi sebelum commit
             obj = form.save(commit=False)
-            obj.user = request.user  # jika ada relasi user
+            obj.owner = request.user
 
             # Ambil nilai dari cleaned_data dengan fallback aman
             jumlah_brg = form.cleaned_data.get('jumlah_brg') or 0
@@ -572,18 +577,21 @@ def UpdatePr(request, pk):
         "breadcrumb": {"parent": "profit", "child": "Profit"},
     }
     return render(request, 'profit/edit_profit.html', context)
+@login_required(login_url="/accounts/login/")
 def DeleteProf(request, pk):
-    Profito2.objects.get(id=pk).delete()
+    obj = get_object_or_404(Profito2, id=pk, owner=request.user)
+    obj.delete()
     messages.success(request, "Form Successfully Deleted")  
     return redirect('/profit/')
 
+@login_required(login_url="/accounts/login/")
 def ViewProf(request, pk):
-    data = get_object_or_404(Profito2, id=pk)
+    data = get_object_or_404(Profito2, id=pk, owner=request.user)
     return render(request, 'profit/view_profit.html', {"data":data})
 
 @login_required(login_url="/accounts/login/")
 def profit_mark_tabung(request, pk):
-    profit = get_object_or_404(Profito2, pk=pk)
+    profit = get_object_or_404(Profito2, pk=pk, owner=request.user)
     if profit.profit_saved != True:
         # Update status profit
         profit.profit_saved = True
@@ -591,6 +599,7 @@ def profit_mark_tabung(request, pk):
 
         # Tambahkan ke tabungan
         Tabungan.objects.create(
+            owner=request.user,
             nominal=profit.tabungan_total,
             description=f"Tabungan dari profit: {profit.id}",
             date=timezone.now(),
@@ -670,11 +679,13 @@ def hutang(request):
     }
     return render(request, 'hutang/hutang.html', context)
 
+@login_required(login_url="/accounts/login/")
 def DeleteHutang(request, pk):
-    HutangPiutang.objects.get(id=pk, owner=request.user).delete()
+    get_object_or_404(HutangPiutang, id=pk, owner=request.user).delete()
     messages.success(request, "Form Successfully Deleted")  
     return redirect('/hutang/')
 #HUTANG PEGAWAI
+@login_required(login_url="/accounts/login/")
 def hutangPeg(request):
     data = HutPegawai.objects.filter(owner=request.user).order_by('-tanggal')
     apin = Karyawan.objects.filter(name='Apin').first()
@@ -745,8 +756,9 @@ def hutangPeg(request):
     }
     return render(request, 'hutang_peg/hutang.html', context)
 
+@login_required(login_url="/accounts/login/")
 def UpdateHutangPeg(request, pk):
-    instance = HutPegawai.objects.get(id=pk)
+    instance = get_object_or_404(HutPegawai, id=pk, owner=request.user)
     if request.POST :
         form = HutangPegForms(request.POST or None, instance=instance)
         if form.is_valid():
@@ -1033,6 +1045,7 @@ def laporan(request):
         'end_date_str': end_date.strftime('%Y-%m-%d'),
     }
     return render(request, 'laporan/laporan.html', context)
+@login_required(login_url="/accounts/login/")
 def ChartReport(request):
     periode = request.GET.get('periode', 'harian')  # Default harian
     today = datetime.today()
@@ -1086,7 +1099,8 @@ def render_to_pdf(template_src, context_dict={}):
 		return HttpResponse(result.getvalue(), content_type='application/pdf')
 	return None
 
-class ViewPDF(View):
+class ViewPDF(LoginRequiredMixin, View):
+    login_url = "/accounts/login/"
     def get(self, request, *args, **kwargs):
         today = timezone.now().date()
         transaksi = Transaksi.objects.all().order_by('tanggal')
@@ -1106,7 +1120,8 @@ class ViewPDF(View):
         pdf = render_to_pdf('generatepdf.html', data)
         return HttpResponse(pdf, content_type='application/pdf')
 
-class DownloadPDF(View):
+class DownloadPDF(LoginRequiredMixin, View):
+    login_url = "/accounts/login/"
     def get(self, request, *args, **kwargs):
         today = timezone.now().date()
         transaksi = Transaksi.objects.all().order_by('tanggal')
@@ -1189,6 +1204,7 @@ from django.db.models import Sum
 from django.db.models.functions import TruncDate
 from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin
 
 @login_required(login_url="/accounts/login/")
 def AnalasisChart(request):
@@ -1223,6 +1239,7 @@ def AnalasisChart(request):
 
 logger = logging.getLogger(__name__)
 
+@login_required(login_url="/accounts/login/")
 def chart_data(request, period='monthly'):
     try:
         qs = Transaksi.objects.filter(owner=request.user)
@@ -1308,7 +1325,8 @@ def render_to_pdf(template_src, context_dict={}):
         return HttpResponse(result.getvalue(), content_type='application/pdf')
     return None
 # page layout views
-class GenerateInvoice(View):
+class GenerateInvoice(LoginRequiredMixin, View):
+    login_url = "/accounts/login/"
     def get(self, request, pk, *args, **kwargs):
         try:
             order_db = Transaksi.objects.get(id=pk, owner= request.user, payment_status = 1)  
@@ -1496,6 +1514,8 @@ def build_pos_data_context(user=None):
 
     # 2. Profit & Olahan Rosok (Profito2)
     profit_qs = Profito2.objects.all().order_by('-tanggal')
+    if user and user.is_authenticated:
+        profit_qs = profit_qs.filter(owner=user)
     profit_count = profit_qs.count()
     total_revenue_prof = profit_qs.aggregate(s=Sum('total_revenue'))['s'] or 0
     total_hpp_prof = profit_qs.aggregate(s=Sum('total_hpp'))['s'] or 0
@@ -1686,12 +1706,12 @@ def chimi_ai_page(request):
     today = now.date()
 
     # Stat ringkas untuk card atas
-    trans_qs = Transaksi.objects.all()
+    trans_qs = Transaksi.objects.filter(owner=request.user)
     pemasukan = trans_qs.filter(transaksi_choice=Transaksi.PEMASUKAN).aggregate(s=Sum('jumlah'))['s'] or 0
     pengeluaran = trans_qs.filter(transaksi_choice=Transaksi.PENGELUARAN).aggregate(s=Sum('jumlah'))['s'] or 0
     kas_bersih = float(pemasukan) - float(pengeluaran)
 
-    profit_qs = Profito2.objects.all()
+    profit_qs = Profito2.objects.filter(owner=request.user)
     total_profit = profit_qs.aggregate(s=Sum('profit'))['s'] or 0
     total_tabungan = profit_qs.aggregate(s=Sum('tabungan_total'))['s'] or 0
 
@@ -1712,15 +1732,15 @@ def get_chimi_ai_summary(request):
     """
     API ringan untuk mengambil quick stats yang dipakai oleh widget ChimiAI
     """
-    trans_qs = Transaksi.objects.all()
+    trans_qs = Transaksi.objects.filter(owner=request.user)
     pemasukan = trans_qs.filter(transaksi_choice=Transaksi.PEMASUKAN).aggregate(s=Sum('jumlah'))['s'] or 0
     pengeluaran = trans_qs.filter(transaksi_choice=Transaksi.PENGELUARAN).aggregate(s=Sum('jumlah'))['s'] or 0
     kas_bersih = float(pemasukan) - float(pengeluaran)
 
-    profit_qs = Profito2.objects.all()
+    profit_qs = Profito2.objects.filter(owner=request.user)
     total_profit = profit_qs.aggregate(s=Sum('profit'))['s'] or 0
 
-    hutang_qs = HutangPiutang.objects.all()
+    hutang_qs = HutangPiutang.objects.filter(owner=request.user)
     total_hutang = hutang_qs.filter(hutang_choice=HutangPiutang.HUTANG).aggregate(s=Sum('jumlah'))['s'] or 0
     total_piutang = hutang_qs.filter(hutang_choice=HutangPiutang.PIUTANG).aggregate(s=Sum('jumlah'))['s'] or 0
 
@@ -1768,6 +1788,7 @@ def get_monthly_profit_kotor(user, year, month):
 
     # 3. Profito2 olahan
     profito_qs = Profito2.objects.filter(
+        owner=user,
         tanggal__year=year,
         tanggal__month=month
     )

@@ -134,6 +134,7 @@ class HutangPiutang(models.Model):
             return f"{self.get_name_display()} ({self.hutang_choice})"
 
 class Profito(models.Model):
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='profito_entries')
     nama_suplayer = models.TextField()
     description = models.TextField()
     date = models.DateField()
@@ -147,7 +148,7 @@ class Profito(models.Model):
         return f"Jumlah: {self.jumlah_brg}, Harga Jual: {self.harga_jual}, Harga Beli: {self.harga_beli}"
 
 class Profito2(models.Model):
-
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='profito2_entries')
     tanggal = models.DateField(auto_now_add=True)
     nama_barang = models.CharField(max_length=100)
 
@@ -230,6 +231,7 @@ class Tabungan(models.Model):
 
 
 class Pegawai(models.Model):
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='zetaapp_pegawai_list')
     nama = models.CharField(max_length=100)
     nip = models.CharField(max_length=20, unique=True)
     jabatan = models.CharField(max_length=50)

@@ -18,6 +18,13 @@ class PekerjaanBoronganForm(forms.ModelForm):
             'minggu_mulai': forms.DateInput(attrs={'type': 'date'}),
             'minggu_selesai': forms.DateInput(attrs={'type': 'date'}),
         }
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            self.fields['pegawai'].queryset = Pegawai.objects.filter(owner=user, posisi='Borongan')
+
+
 class AbsensiForm(forms.ModelForm):
     class Meta:
         model = Absensi
@@ -29,6 +36,13 @@ class AbsensiForm(forms.ModelForm):
             'jam_keluar': forms.TimeInput(attrs={'class': 'form-control', 'type': 'time'}),
             'status': forms.Select(attrs={'class': 'form-control'}),
         }
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            self.fields['pegawai'].queryset = Pegawai.objects.filter(owner=user)
+
+
 class GajiForm(forms.ModelForm):
     class Meta:
         model = Gaji
@@ -39,6 +53,12 @@ class GajiForm(forms.ModelForm):
             'minggu_selesai': forms.DateInput(attrs={'class': 'form-control', 'type': 'date'}),
             'status': forms.Select(attrs={'class': 'form-control'}),
         }
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            self.fields['pegawai'].queryset = Pegawai.objects.filter(owner=user)
+
 
 # ✅ Form Gaji Borongan
 class GajiBoronganForm(forms.ModelForm):
@@ -53,6 +73,11 @@ class GajiBoronganForm(forms.ModelForm):
             'harga_per_kg': forms.NumberInput(attrs={'class': 'form-control', 'placeholder': 'Harga per Kg'}),
             'status': forms.Select(attrs={'class': 'form-select'}),
         }
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            self.fields['pegawai'].queryset = Pegawai.objects.filter(owner=user, posisi='Borongan')
 class PegawaiForm(forms.ModelForm):
     class Meta:
         model = Pegawai

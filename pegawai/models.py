@@ -1,6 +1,8 @@
 from django.db import models
+from django.contrib.auth.models import User
 from datetime import date
 class Pegawai(models.Model):
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='pegawai_list')
     STATUS_POSISI = [
         ('Borongan', 'Borongan'),
         ('Harian', 'Harian'),
@@ -14,6 +16,7 @@ class Pegawai(models.Model):
     def __str__(self):
         return self.nama
 class PekerjaanBorongan(models.Model):
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='pekerjaan_borongan_list')
     pegawai = models.ForeignKey(Pegawai, on_delete=models.CASCADE, limit_choices_to={'posisi': 'Borongan'})
     minggu_mulai = models.DateField(default=date.today)
     minggu_selesai = models.DateField()
@@ -29,6 +32,7 @@ class PekerjaanBorongan(models.Model):
         return f"{self.pegawai.nama} - {self.minggu_mulai} s/d {self.minggu_selesai}"
 
 class Absensi(models.Model):
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='absensi_list')
     STATUS_ABSENSI = [
         ('Hadir', 'Hadir'),
         ('Izin', 'Izin'),
@@ -66,6 +70,7 @@ class Absensi(models.Model):
             status='Hadir'
         ).count()
 class Gaji(models.Model):
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='gaji_list')
     STATUS_GAJI = [
         ('Pending', 'Pending'),
         ('Approved', 'Approved'),
@@ -95,6 +100,7 @@ class Gaji(models.Model):
         return f"{self.pegawai.nama} - {self.minggu_mulai} s/d {self.minggu_selesai}"
     
 class GajiBorongan(models.Model):
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='gaji_borongan_list')
     pegawai = models.ForeignKey(Pegawai, on_delete=models.CASCADE, limit_choices_to={'posisi': 'Borongan'})
     minggu_mulai = models.DateField(default=date.today)
     minggu_selesai = models.DateField()

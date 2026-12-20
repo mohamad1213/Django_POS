@@ -4,6 +4,7 @@ import json
 from io import BytesIO
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import Sum, Count, F
 from django.http import JsonResponse, HttpResponse
 from django.shortcuts import render, redirect, get_object_or_404
@@ -206,6 +207,7 @@ def purchase_add_view(request):
                     item_biaya_lain = (biaya_lain * portion) / qty_float if qty_float > 0 else 0
 
                     Profito2.objects.create(
+                        owner=request.user,
                         nama_barang=product_obj.name,
                         berat_input=qty_float,
                         harga_beli_per_kg=avg_buy_price,
@@ -361,7 +363,8 @@ def render_to_pdf(template_src, context_dict={}):
     return None
 
 
-class ViewPDF(View):
+class ViewPDF(LoginRequiredMixin, View):
+    login_url = "/accounts/login/"
     def get(self, request, purchase_id, *args, **kwargs):
         purchase = get_object_or_404(Purchase, id=purchase_id, owner=request.user)
         details = PurchaseDetail.objects.filter(purchase=purchase)

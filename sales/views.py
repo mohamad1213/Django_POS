@@ -1,5 +1,6 @@
 import os
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import HttpResponse
 from zeta import settings
 import sweetify
@@ -26,6 +27,7 @@ from .models import Sale, SaleDetail, Product, Customer
 from django.core.paginator import Paginator
 
 
+@login_required(login_url="/accounts/login/")
 def upload_receipt(request):
 
     if request.method != "POST":
@@ -45,6 +47,7 @@ def upload_receipt(request):
     request.session["ocr_result"] = result
 
     return redirect("sales:preview_receipt")
+@login_required(login_url="/accounts/login/")
 def preview_receipt(request):
     return render(
         request,
@@ -319,7 +322,8 @@ def render_to_pdf(template_src, context_dict={}):
 		return HttpResponse(result.getvalue(), content_type='application/pdf')
 	return None
 
-class ViewPDF(View):
+class ViewPDF(LoginRequiredMixin, View):
+    login_url = "/accounts/login/"
     def get(self, request, sale_id, *args, **kwargs):
         sale = get_object_or_404(Sale, id=sale_id, owner=request.user)
         details = SaleDetail.objects.filter(sale=sale)
