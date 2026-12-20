@@ -14,19 +14,13 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/4.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-# SECRET_KEY = 'django-insecure-n)ltk01zv+8&&u2z)7o&vh)_2g3h6wk#_u(g*fwt*hl1s!n748'
-# DEBUG = True
 SECRET_KEY = os.getenv("SECRET_KEY")
-
-DEBUG = os.getenv("DEBUG", "False").lower() == "true"
-
-ALLOWED_HOSTS = os.getenv(
-    "ALLOWED_HOSTS",
-    "127.0.0.1,localhost"
-).split(",")
-# ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "127.0.0.1,localhost").split(",")
-
-# ALLOWED_HOSTS = ['*']
+DEBUG = os.getenv("DEBUG", "False") == "True"
+# ALLOWED_HOSTS = [
+#     "hatami.pos.com",
+#     "www.hatami.pos.com",
+# ]
+ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "127.0.0.1,localhost").split(",")
 
 # Application definition
 
@@ -52,8 +46,7 @@ INSTALLED_APPS = [
     'authentication',
     'sweetify'
 ]
-
-TESSERACT_CMD = os.getenv("TESSERACT_CMD", "")
+OCR_SPACE_API_KEY = os.getenv("OCR_SPACE_API_KEY", "K84640491688957")
 SWEETIFY_SWEETALERT_LIBRARY = 'sweetalert2'
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -91,36 +84,25 @@ WSGI_APPLICATION = 'zeta.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/4.0/ref/settings/#databases
 
-# DATABASE_URL = 'postgresql://postgres:aSkLFmBFFBUTcTtiIprzLvZOAuUqAbZX@monorail.proxy.rlwy.net:15409/railway'
-# DATABASES = {
-#     "default": {
-#         "ENGINE": os.getenv("DB_ENGINE", "django.db.backends.sqlite3"),
-#         "NAME": os.getenv("DB_NAME", "sqlite3"),
-#         # "USER": os.getenv("DB_USER"),
-#         # "PASSWORD": os.getenv("DB_PASSWORD"),
-#         # "HOST": os.getenv("DB_HOST"),
-#         # "PORT": os.getenv("DB_PORT"),
-#         "OPTIONS": {
-#             "timeout": 20,   # detik tunggu sebelum raise 'database is locked'
-#         },
-#         "TEST": {
-#             # Gunakan database in-memory terpisah untuk test agar tidak konflik
-#             "NAME": ":memory:",
-#         },
-#     }
-# }
-
-# Database
+DATABASE_URL = 'postgresql://postgres:aSkLFmBFFBUTcTtiIprzLvZOAuUqAbZX@monorail.proxy.rlwy.net:15409/railway'
 DATABASES = {
-    "default": dj_database_url.config(
-        default=os.getenv(
-            "DATABASE_URL",
-            f"sqlite:///{BASE_DIR / 'db.sqlite3'}"
-        ),
-        conn_max_age=600,
-        conn_health_checks=True,
-    )
+    "default": {
+        "ENGINE": os.getenv("DB_ENGINE", "django.db.backends.sqlite3"),
+        "NAME": os.getenv("DB_NAME", "sqlite3"),
+        # "USER": os.getenv("DB_USER"),
+        # "PASSWORD": os.getenv("DB_PASSWORD"),
+        # "HOST": os.getenv("DB_HOST"),
+        # "PORT": os.getenv("DB_PORT"),
+        "OPTIONS": {
+            "timeout": 20,   # detik tunggu sebelum raise 'database is locked'
+        },
+        "TEST": {
+            # Gunakan database in-memory terpisah untuk test agar tidak konflik
+            "NAME": ":memory:",
+        },
+    }
 }
+
 # Password validation
 # https://docs.djangoproject.com/en/4.0/ref/settings/#auth-password-validators
 
@@ -153,34 +135,34 @@ USE_L10N = True
 
 USE_TZ = True
 USE_THOUSAND_SEPARATOR = True
-# Static files (CSS, JavaScript, Images)
-# https://docs.djangoproject.com/en/4.0/howto/static-files/
-STATICFILES_FINDERS = [
-    'django.contrib.staticfiles.finders.FileSystemFinder',
-    'django.contrib.staticfiles.finders.AppDirectoriesFinder',
-    'sass_processor.finders.CssFinder',
-]
 
-STATIC_URL = '/static/'
 
-STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles_live')
-
-# STATICFILES_DIRS = [
-#     os.path.join(BASE_DIR, 'static'),
-# ]
-MEDIA_URL = '/media/'
-MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 LOGIN_URL = '/accounts/login/'
 # Route defined in authentication/urls.py
 LOGIN_REDIRECT_URL = "authentication:home"
 # Route defined in authentication/urls.py
 LOGOUT_REDIRECT_URL = "authentication:login"
 
-SASS_PROCESSOR_ROOT = BASE_DIR / 'zetaapp/static'
-# SASS_PROCESSOR_ROOT = STATIC_ROOT
 
-# Default primary key field type
-# https://docs.djangoproject.com/en/4.0/ref/settings/#default-auto-field
+STATIC_URL = "/static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
+STATICFILES_DIRS = [
+    BASE_DIR / "staticfiles_live",
+]
+
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
+
+# --- RAPIKAN SASS PROCESSOR ---
+SASS_PROCESSOR_ENABLED = True
+SASS_PROCESSOR_ROOT = BASE_DIR / "staticfiles_live"
+
+STATICFILES_FINDERS = [
+    'django.contrib.staticfiles.finders.FileSystemFinder',
+    'django.contrib.staticfiles.finders.AppDirectoriesFinder',
+    'sass_processor.finders.CssFinder',
+]
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 from django.contrib.messages import constants as messages
@@ -192,11 +174,6 @@ MESSAGE_TAGS = {
     messages.ERROR: 'error',
 }
 
-# ==============================================================================
-# TEST CONFIGURATION
-# Menonaktifkan migration history saat test dan langsung pakai syncdb
-# (solusi untuk migration history yang konflik di app 'sales')
-# ==============================================================================
 import sys
 
 if 'test' in sys.argv:
