@@ -668,11 +668,22 @@ class ViewsTestCase(BaseTestCase):
         self.assertEqual(response.status_code, 200)
 
     def test_TC_VIEW_010_product_search_api(self):
-        """TC-VIEW-010: API pencarian produk mengembalikan JSON."""
-        response = self.client.get(reverse('product_search_api'), {'q': 'Produk'})
+        """TC-VIEW-010: API pencarian produk (setelah login) mencari lewat nama dan kode."""
+        self.login()
+        response = self.client.get(reverse('product_search_api'), {'q': self.product.name})
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertIn('results', data)
+        self.assertIn(self.product.id, [r['id'] for r in data['results']])
+
+        response = self.client.get(reverse('product_search_api'), {'q': self.product.code})
+        self.assertIn(self.product.id, [r['id'] for r in response.json()['results']])
+
+    def test_TC_VIEW_010b_product_search_api_wajib_login(self):
+        """TC-VIEW-010b: tanpa login, API pencarian produk dialihkan ke halaman login."""
+        response = self.client.get(reverse('product_search_api'), {'q': 'Produk'})
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('/accounts/login/', response['Location'])
 
     def test_TC_VIEW_011_sales_add_post_invalid_no_product(self):
         """TC-VIEW-011: POST sales_add tanpa produk harus kembalikan error 400."""

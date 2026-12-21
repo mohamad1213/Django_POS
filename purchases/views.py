@@ -197,7 +197,7 @@ def purchase_add_view(request):
                         product=product_obj,
                         defaults={"quantity": 0.0}
                     )
-                    stock_obj.quantity = float(stock_obj.quantity) - qty_float
+                    stock_obj.quantity = F("quantity") - qty_float
                     stock_obj.save()
 
                     # SYNC KE PROFIT MODULE (Profito2)

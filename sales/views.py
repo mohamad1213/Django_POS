@@ -202,12 +202,13 @@ def sales_add_view(request):
                         total_detail=total_prod
                     )
 
-                    # 4. Update Stok
+                    # 4. Update Stok: Barang Masuk (Beli) -> Stok BERTAMBAH
+                    # (sebelumnya dikurangi, sisa dari saat modul ini masih "penjualan")
                     stock_obj, _ = Stock.objects.get_or_create(
                         product=product_obj,
                         defaults={"quantity": 0}
                     )
-                    stock_obj.quantity = F("quantity") - qty
+                    stock_obj.quantity = F("quantity") + qty
                     stock_obj.save()
 
             # Response sukses jika blok atomic selesai tanpa error

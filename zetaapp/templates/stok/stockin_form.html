@@ -29,7 +29,7 @@
                         <select name="product[]" class="form-control product-select">
                             <option value="">-- Pilih Produk --</option>
                             {% for product in products %}
-                            <option value="{{ product.id }}">{{ product.sku }} - {{ product.name }}</option>
+                            <option value="{{ product.id }}">{{ product.code }} - {{ product.name }}</option>
                             {% endfor %}
                         </select>
                     </td>

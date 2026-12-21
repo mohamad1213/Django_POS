@@ -1,0 +1,281 @@
+diff --git a/purchases/views.py b/purchases/views.py
+index 562be4a..5d37f67 100644
+--- a/purchases/views.py
++++ b/purchases/views.py
+@@ -197,7 +197,7 @@ def purchase_add_view(request):
+                         product=product_obj,
+                         defaults={"quantity": 0.0}
+                     )
+-                    stock_obj.quantity = float(stock_obj.quantity) - qty_float
++                    stock_obj.quantity = F("quantity") - qty_float
+                     stock_obj.save()
+ 
+                     # SYNC KE PROFIT MODULE (Profito2)
+diff --git a/sales/views.py b/sales/views.py
+index 12c6c59..a6fba14 100755
+--- a/sales/views.py
++++ b/sales/views.py
+@@ -202,12 +202,13 @@ def sales_add_view(request):
+                         total_detail=total_prod
+                     )
+ 
+-                    # 4. Update Stok
++                    # 4. Update Stok: Barang Masuk (Beli) -> Stok BERTAMBAH
++                    # (sebelumnya dikurangi, sisa dari saat modul ini masih "penjualan")
+                     stock_obj, _ = Stock.objects.get_or_create(
+                         product=product_obj,
+                         defaults={"quantity": 0}
+                     )
+-                    stock_obj.quantity = F("quantity") - qty
++                    stock_obj.quantity = F("quantity") + qty
+                     stock_obj.save()
+ 
+             # Response sukses jika blok atomic selesai tanpa error
+diff --git a/tests/test_cases.py b/tests/test_cases.py
+index 3b5ece1..16ae835 100644
+--- a/tests/test_cases.py
++++ b/tests/test_cases.py
+@@ -668,11 +668,22 @@ class ViewsTestCase(BaseTestCase):
+         self.assertEqual(response.status_code, 200)
+ 
+     def test_TC_VIEW_010_product_search_api(self):
+-        """TC-VIEW-010: API pencarian produk mengembalikan JSON."""
+-        response = self.client.get(reverse('product_search_api'), {'q': 'Produk'})
++        """TC-VIEW-010: API pencarian produk (setelah login) mencari lewat nama dan kode."""
++        self.login()
++        response = self.client.get(reverse('product_search_api'), {'q': self.product.name})
+         self.assertEqual(response.status_code, 200)
+         data = response.json()
+         self.assertIn('results', data)
++        self.assertIn(self.product.id, [r['id'] for r in data['results']])
++
++        response = self.client.get(reverse('product_search_api'), {'q': self.product.code})
++        self.assertIn(self.product.id, [r['id'] for r in response.json()['results']])
++
++    def test_TC_VIEW_010b_product_search_api_wajib_login(self):
++        """TC-VIEW-010b: tanpa login, API pencarian produk dialihkan ke halaman login."""
++        response = self.client.get(reverse('product_search_api'), {'q': 'Produk'})
++        self.assertEqual(response.status_code, 302)
++        self.assertIn('/accounts/login/', response['Location'])
+ 
+     def test_TC_VIEW_011_sales_add_post_invalid_no_product(self):
+         """TC-VIEW-011: POST sales_add tanpa produk harus kembalikan error 400."""
+diff --git a/tests/test_stok.py b/tests/test_stok.py
+new file mode 100644
+index 0000000..eb9ce96
+--- /dev/null
++++ b/tests/test_stok.py
+@@ -0,0 +1,116 @@
++"""
++Test arah stok: Barang Masuk (app sales) menambah stok, Barang Keluar (app purchases) mengurangi.
++Menjalankan: python manage.py test tests.test_stok
++"""
++import json
++from io import StringIO
++
++from django.contrib.auth.models import User
++from django.core.management import call_command
++from django.test import TestCase, Client
++from django.urls import reverse
++
++from products.models import Category, Product
++from purchases.models import Purchase
++from sales.models import Sale
++from zetaapp.models import Stock
++
++
++class StokArahTestCase(TestCase):
++    def setUp(self):
++        self.user = User.objects.create_user(username="pemilik", password="x12345678")
++        self.client = Client()
++        self.client.login(username="pemilik", password="x12345678")
++        cat = Category.objects.create(owner=self.user, name="Uncategorized", description="", status="ACTIVE")
++        self.product = Product.objects.create(
++            owner=self.user, name="PS Kaca", description="", status="ACTIVE",
++            category=cat, price=1000, selling_price=1500,
++        )
++
++    # ---------- helper ----------
++    def _post(self, url_name, qty, price=1000.0):
++        payload = {
++            "sub_total": qty * price,
++            "amount_payed": qty * price,
++            "amount_change": 0.0,
++            "products": [{
++                "id": self.product.id, "price": price,
++                "quantity": qty, "total_product": qty * price,
++            }],
++        }
++        resp = self.client.post(
++            reverse(url_name),
++            data=json.dumps(payload),
++            content_type="application/json",
++            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
++        )
++        self.assertEqual(resp.status_code, 200, resp.content)
++        self.assertTrue(resp.json()["success"], resp.content)
++
++    def masuk(self, qty):
++        self._post("sales:sales_add", qty)
++
++    def keluar(self, qty):
++        self._post("purchases:purchase_add", qty, price=1500.0)
++
++    def stok(self):
++        s = Stock.objects.filter(product=self.product).first()
++        return float(s.quantity) if s else 0.0
++
++    # ---------- tes ----------
++    def test_barang_masuk_menambah_stok(self):
++        self.masuk(10)
++        self.assertEqual(self.stok(), 10.0)
++        self.masuk(15)
++        self.assertEqual(self.stok(), 25.0)
++
++    def test_barang_keluar_mengurangi_stok(self):
++        self.masuk(20)
++        self.keluar(8)
++        self.assertEqual(self.stok(), 12.0)
++
++    def test_hapus_barang_masuk_mengurangi_stok_kembali(self):
++        self.masuk(10)
++        sale = Sale.objects.latest("id")
++        resp = self.client.post(reverse("sales:delete_sale", kwargs={"sale_id": sale.id}))
++        self.assertEqual(resp.status_code, 302)
++        self.assertEqual(self.stok(), 0.0)
++
++    def test_hapus_barang_keluar_mengembalikan_stok(self):
++        self.masuk(20)
++        self.keluar(8)
++        purchase = Purchase.objects.latest("id")
++        resp = self.client.post(reverse("purchases:delete_purchase", kwargs={"purchase_id": purchase.id}))
++        self.assertEqual(resp.status_code, 302)
++        self.assertEqual(self.stok(), 20.0)
++
++    def test_tabel_stock_sama_dengan_halaman_stok_gudang(self):
++        self.masuk(20)
++        self.keluar(8)
++        resp = self.client.get(reverse("stockin_list"))
++        self.assertEqual(resp.status_code, 200)
++        baris = [r for r in resp.context["stock_data"] if r["product"].id == self.product.id]
++        self.assertEqual(len(baris), 1)
++        self.assertEqual(baris[0]["stok"], self.stok())
++
++    def test_form_stok_masuk_menampilkan_kode_produk(self):
++        resp = self.client.get(reverse("stockin_create"))
++        self.assertEqual(resp.status_code, 200)
++        self.assertContains(resp, f"{self.product.code} - {self.product.name}")
++
++    def test_rebuild_stock_simulasi_tidak_menulis_lalu_apply_memperbaiki(self):
++        self.masuk(20)
++        self.keluar(8)
++        Stock.objects.filter(product=self.product).update(quantity=-28)  # angka lama yang salah
++
++        out = StringIO()
++        call_command("rebuild_stock", stdout=out)
++        self.assertEqual(self.stok(), -28.0)  # simulasi: tidak berubah
++        self.assertIn("SIMULASI", out.getvalue())
++
++        call_command("rebuild_stock", "--apply", stdout=StringIO())
++        self.assertEqual(self.stok(), 12.0)
++
++        out = StringIO()
++        call_command("rebuild_stock", stdout=out)
++        self.assertIn("sudah sesuai", out.getvalue())
+diff --git a/zetaapp/management/__init__.py b/zetaapp/management/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/zetaapp/management/commands/__init__.py b/zetaapp/management/commands/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git a/zetaapp/management/commands/rebuild_stock.py b/zetaapp/management/commands/rebuild_stock.py
+new file mode 100644
+index 0000000..2241001
+--- /dev/null
++++ b/zetaapp/management/commands/rebuild_stock.py
+@@ -0,0 +1,72 @@
++"""
++Hitung ulang tabel Stock agar sama dengan halaman "Stok Gudang".
++
++Rumus (sama dengan zetaapp.views.stockin_list):
++    stok = total Barang Masuk (SaleDetail) - total Barang Keluar (PurchaseDetail)
++
++Pemakaian:
++    python manage.py rebuild_stock                    # simulasi, tidak menulis apa pun
++    python manage.py rebuild_stock --apply            # tulis ke database
++    python manage.py rebuild_stock --include-stockin  # tambahkan juga data Stok Masuk manual (StockIn)
++
++Catatan: halaman Stok Gudang saat ini TIDAK memasukkan StockIn. Pakai
++--include-stockin hanya jika StockIn memang dipakai sebagai tambahan stok nyata.
++"""
++from django.core.management.base import BaseCommand
++from django.db import transaction
++from django.db.models import Sum
++
++from products.models import Product
++from purchases.models import PurchaseDetail
++from sales.models import SaleDetail
++from zetaapp.models import Stock, StockIn
++
++
++class Command(BaseCommand):
++    help = "Hitung ulang tabel Stock dari Barang Masuk dan Barang Keluar (default: simulasi)."
++
++    def add_arguments(self, parser):
++        parser.add_argument("--apply", action="store_true", help="Tulis perubahan ke database.")
++        parser.add_argument(
++            "--include-stockin", action="store_true",
++            help="Tambahkan juga total StockIn (Stok Masuk manual).",
++        )
++
++    def handle(self, *args, **opts):
++        apply = opts["apply"]
++        rows = []
++        for product in Product.objects.all().order_by("name"):
++            masuk = SaleDetail.objects.filter(product=product).aggregate(t=Sum("quantity"))["t"] or 0
++            keluar = PurchaseDetail.objects.filter(product=product).aggregate(t=Sum("quantity"))["t"] or 0
++            expected = float(masuk) - float(keluar)
++            if opts["include_stockin"]:
++                expected += float(
++                    StockIn.objects.filter(product=product).aggregate(t=Sum("quantity"))["t"] or 0
++                )
++            stock = Stock.objects.filter(product=product).first()
++            current = float(stock.quantity) if stock else None
++            if current is None and expected == 0:
++                continue
++            if current is not None and abs(current - expected) < 0.005:
++                continue
++            rows.append((product, current, expected))
++
++        if not rows:
++            self.stdout.write(self.style.SUCCESS("Semua stok sudah sesuai. Tidak ada yang perlu diubah."))
++            return
++
++        self.stdout.write(f"{'Produk':40} {'Stok sekarang':>14} {'Seharusnya':>12}")
++        for product, current, expected in rows:
++            cur = "-" if current is None else f"{current:,.2f}"
++            self.stdout.write(f"{str(product.name)[:40]:40} {cur:>14} {expected:>12,.2f}")
++
++        if not apply:
++            self.stdout.write(self.style.WARNING(
++                f"\nSIMULASI: {len(rows)} produk berbeda. Tidak ada yang ditulis. Tambahkan --apply untuk menerapkan."
++            ))
++            return
++
++        with transaction.atomic():
++            for product, _current, expected in rows:
++                Stock.objects.update_or_create(product=product, defaults={"quantity": expected})
++        self.stdout.write(self.style.SUCCESS(f"\n{len(rows)} produk diperbarui."))
+diff --git a/zetaapp/templates/stok/stockin_form.html b/zetaapp/templates/stok/stockin_form.html
+index fcea832..e0be9d7 100755
+--- a/zetaapp/templates/stok/stockin_form.html
++++ b/zetaapp/templates/stok/stockin_form.html
+@@ -29,7 +29,7 @@
+                         <select name="product[]" class="form-control product-select">
+                             <option value="">-- Pilih Produk --</option>
+                             {% for product in products %}
+-                            <option value="{{ product.id }}">{{ product.sku }} - {{ product.name }}</option>
++                            <option value="{{ product.id }}">{{ product.code }} - {{ product.name }}</option>
+                             {% endfor %}
+                         </select>
+                     </td>
