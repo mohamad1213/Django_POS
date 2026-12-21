@@ -68,9 +68,9 @@ def product_search_api(request):
     q = request.GET.get('q', '').strip()
     results = []
     if q:
-        products = Product.objects.filter(owner=request.user).filter(Q(name__icontains=q) | Q(price__icontains=q))[:20]
+        products = Product.objects.filter(owner=request.user).filter(Q(name__icontains=q) | Q(code__icontains=q))[:20]
         for p in products:
-            results.append({'id': p.id, 'text': f'{p.price} — {p.name}'})
+            results.append({'id': p.id, 'text': f'{p.code} — {p.name}'})
     return JsonResponse({'results': results})
 @login_required
 def stockin_create(request):
