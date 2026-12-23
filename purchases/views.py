@@ -70,7 +70,7 @@ def get_user_instance(user_input):
 def purchase_add_view(request):
     if request.method == 'POST' and request.headers.get('x-requested-with') == 'XMLHttpRequest':
         try:
-            current_user = get_user_instance(request.user)
+            current_user = request.user
 
             data = json.loads(request.body)
             supplier_name = data.get('supplier_name', '').strip() or 'Umum'
@@ -116,15 +116,16 @@ def purchase_add_view(request):
                             raise ValueError("Nama produk baru tidak boleh kosong.")
 
                         existing_product = Product.objects.filter(
-                            name__iexact=product_name
+                            name__iexact=product_name, owner=current_user
                         ).first()
 
                         if existing_product:
                             product_obj = existing_product
                         else:
                             default_category, _ = Category.objects.get_or_create(
-                                name='Uncategorized', 
-                                defaults={'owner': current_user}
+                                name='Uncategorized',
+                                owner=current_user,
+                                defaults={'description': '', 'status': 'ACTIVE'}
                             )
                             product_obj = Product.objects.create(
                                 name=product_name,
@@ -137,7 +138,7 @@ def purchase_add_view(request):
                     else:
                         try:
                             product_obj = Product.objects.get(
-                                id=int(product_id)
+                                id=int(product_id), owner=current_user
                             )
                         except (Product.DoesNotExist, ValueError):
                             raise ValueError(f'Produk dengan ID {product_id} tidak ditemukan.')
