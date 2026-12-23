@@ -168,6 +168,20 @@ def stockin_list(request):
     return render(request, "stok/stockin_list.html", context)
 
 @login_required
+def stock_movement_history(request):
+    movements = (
+        StockMovement.objects
+        .filter(owner=request.user)
+        .select_related("product", "owner")
+        .order_by("-created_at", "-id")
+    )
+    return render(request, "stok/stock_movement_history.html", {
+        "movements": movements,
+        "breadcrumb": {"parent": "Stok Barang", "child": "Riwayat Pergerakan Stok"},
+    })
+
+
+@login_required
 def stockin_delete(request, pk):
     si = get_object_or_404(StockIn, pk=pk, product__owner=request.user)
     if request.method == "POST":
