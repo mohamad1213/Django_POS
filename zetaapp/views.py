@@ -171,10 +171,13 @@ def stockin_list(request):
 def stockin_delete(request, pk):
     si = get_object_or_404(StockIn, pk=pk, product__owner=request.user)
     if request.method == "POST":
+        reversed_ids = StockMovement.objects.filter(
+            source_type="REVERSAL"
+        ).values_list("source_id", flat=True)
         movement = StockMovement.objects.filter(
             source_type="STOCKIN", source_id=si.pk,
             owner=request.user, direction=StockMovement.IN,
-        ).first()
+        ).exclude(pk__in=reversed_ids).order_by("-id").first()
         if movement:
             reverse_stock_movement(
                 movement=movement,
@@ -201,10 +204,13 @@ def stockin_update(request, pk):
                 )
                 updated.save()
 
+                reversed_ids = StockMovement.objects.filter(
+                    source_type="REVERSAL"
+                ).values_list("source_id", flat=True)
                 movement = StockMovement.objects.filter(
                     source_type="STOCKIN", source_id=si.pk,
                     owner=request.user, direction=StockMovement.IN,
-                ).order_by("id").first()
+                ).exclude(pk__in=reversed_ids).order_by("-id").first()
                 if movement and (
                     old_product_id != updated.product_id
                     or old_quantity != updated.quantity
