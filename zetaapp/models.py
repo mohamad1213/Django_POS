@@ -53,9 +53,9 @@ class StockMovement(models.Model):
     class Meta:
         ordering = ["-created_at", "-id"]
         indexes = [
-            models.Index(fields=["owner", "created_at"]),
-            models.Index(fields=["product", "created_at"]),
-            models.Index(fields=["source_type", "source_id"]),
+            models.Index(fields=["owner", "created_at"], name="zetaapp_st_owner_i_1f3a2b_idx"),
+            models.Index(fields=["product", "created_at"], name="zetaapp_st_product_7b2c91_idx"),
+            models.Index(fields=["source_type", "source_id"], name="zetaapp_st_source__e4a1d9_idx"),
         ]
 
     def __str__(self):
