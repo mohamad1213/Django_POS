@@ -1,285 +1,296 @@
-# Audit & Product Roadmap — PPJ Pralon Management System
+# Audit & Peta Jalan Produk — Sistem Manajemen PPJ Pralon
 
-> **Audit date:** 23 December 2026  
+> **Tanggal audit:** 23 Desember 2026  
 > **Repository:** https://github.com/mohamad1213/Django_POS  
-> **Reviewed branch:** `main`  
-> **Review type:** Static code review of repository structure and selected Django settings, models, views, URLs, requirements, and README. The application was not executed; database contents, templates, browser behavior, deployment environment, and every endpoint were not independently tested. Treat findings as review priorities to verify, not as proof that every issue is exploitable in the deployed instance.
+> **Branch yang ditinjau:** `main`  
+> **Jenis peninjauan:** Audit kode statis terhadap struktur repository serta sejumlah file pengaturan Django, model, view, URL, requirements, dan README. Aplikasi tidak dijalankan. Isi database, template, perilaku browser, lingkungan deployment, dan seluruh endpoint belum diuji secara langsung. Perlakukan temuan sebagai prioritas yang perlu diverifikasi, bukan sebagai bukti bahwa semua masalah pasti dapat dieksploitasi pada aplikasi yang sedang digunakan.
 
-## 1. Executive summary
+## 1. Ringkasan eksekutif
 
-The project already has a useful business foundation for a PVC/pralon grinding and recycling operation: sales and purchases, products, customers, stock, employee attendance/payroll, afkiran/sorting, cash transactions, debts/receivables, reports, OCR receipt processing, and a ChimiAI assistant entry point.
+Proyek ini sudah memiliki fondasi bisnis yang cukup baik untuk operasional penggilingan dan daur ulang PVC/pralon, yaitu penjualan dan pembelian, produk, pelanggan, stok, absensi dan penggajian karyawan, afkiran/penyortiran, transaksi kas, utang/piutang, laporan, pemrosesan nota dengan OCR, serta pintu masuk asisten ChimiAI.
 
-The next step should **not** be adding many new features immediately. First make financial records reliable, enforce per-user data boundaries, and stabilize stock/accounting behavior. Those foundations determine whether the dashboard and future AI insights can be trusted.
+Langkah berikutnya **bukan langsung menambahkan banyak fitur baru**. Prioritas pertama adalah memastikan pencatatan keuangan dapat dipercaya, membatasi akses data setiap pengguna, serta menstabilkan pengelolaan stok dan akuntansi. Fondasi inilah yang menentukan apakah dashboard dan analisis AI nantinya dapat dipercaya.
 
-### Recommended order
+### Urutan prioritas yang disarankan
 
-1. **P0 — Data integrity and tenant isolation:** ownership filters, transaction atomicity, stock movement correctness, monetary precision.
-2. **P1 — Production and security:** settings, database configuration, static/media handling, authentication and authorization.
-3. **P1 — Testing and observability:** meaningful tests, error logging, backup/restore verification.
-4. **P2 — Business workflow improvements:** inventory ledger, supplier/customer balances, accurate cost of goods sold and profit reporting.
-5. **P3 — Differentiating innovations:** operational analytics, OCR-assisted entry, AI business copilot, alerts and mobile-friendly workflows.
-
----
-
-## 2. Findings from the code review
-
-### A. Critical / high priority
-
-#### A1. Inconsistent owner scoping can expose or mix business data
-**Evidence observed**
-- `afkiran_list` queries `Afkiran.objects.all()` rather than filtering by `owner=request.user`.
-- `afkiran_create` fetches a `Sale` by ID without checking that the sale belongs to the current user.
-- `afkiran_update`, `afkiran_detail`, and `afkiran_settle` also fetch afkiran records by ID without consistently checking the owner.
-- `profile_edit` is not protected by `login_required` in the reviewed view.
-- Several business models have owner fields, but related records such as stock/stock-in do not consistently carry or validate an owner relationship.
-
-**Why it matters**  
-A user should only see and modify their own sales, afkiran, customers, products, employees, and financial records. Hiding links in templates is not authorization.
-
-**Plan**
-- Apply `login_required` to every private page and action.
-- Scope every object lookup to the authenticated user, e.g. `get_object_or_404(Afkiran, pk=pk, owner=request.user)`.
-- Scope related lookups too: a sale, product, customer, employee, or category submitted by the browser must belong to the same user.
-- Add tests proving User A cannot list, view, edit, settle, delete, or attach User B's records.
-- Review every URL/view, not only the sampled modules, before declaring tenant isolation complete.
-
-#### A2. Stock updates are not safely reversible or idempotent
-**Evidence observed**
-- `StockIn.save()` increases stock every time the object is saved, not only when a new stock-in record is created.
-- The reviewed implementation does not reverse stock when a stock-in record is edited or deleted.
-- Stock is also updated in purchase/sales workflows, so multiple stock-changing pathways need a single consistent rule.
-- Stock and stock-in models do not visibly enforce that the product belongs to the same user as the acting user.
-
-**Why it matters**  
-Repeated saves, edits, retries, or deletion can cause stock balances to drift from the actual movement history.
-
-**Plan**
-- Introduce a single stock movement service and a `StockMovement` ledger (IN, OUT, ADJUSTMENT, RETURN).
-- Each movement should record product, quantity, source document, actor, timestamp, and reason.
-- Create the source document, its detail rows, and stock movements in one `transaction.atomic()` block.
-- Prevent duplicate processing using a unique source-document/movement key or idempotency key.
-- Do not mutate stock again when an existing document is merely edited; calculate and apply the delta, or use a controlled reversal-and-repost workflow.
-- Make deletion use a documented reversal process; preserve an audit trail instead of silently erasing history.
-- Add reconciliation tests for create, edit, delete, duplicate submission, and concurrent updates.
-
-#### A3. Financial amounts use floating-point fields in core transactions
-**Evidence observed**
-- Sales, purchases, afkiran details, and several operational cost fields use `FloatField`.
-
-**Why it matters**  
-Binary floating-point can introduce rounding errors in currency totals and reports.
-
-**Plan**
-- Migrate currency and exact weight/quantity values to `DecimalField` with explicit precision.
-- Use Python `Decimal` from validated input through calculation and persistence; avoid converting money to `float`.
-- Define one rounding policy (for example, whole rupiah or two decimal places) and apply it consistently.
-- Add regression tests for totals, discounts, down payments, change, debt/receivable, operational costs, and profit.
-- Prepare a data migration and backup before changing existing columns.
-
-#### A4. Model `save()` methods create financial side effects that can become inconsistent
-**Evidence observed**
-- `Sale.save()` and `Purchase.save()` create cash transaction and debt/receivable rows only when the record is first created.
-- Errors in these side effects are caught and printed, while the main transaction may already have been saved.
-- Updating payment amounts later does not visibly synchronize the original ledger rows in these methods.
-
-**Why it matters**  
-The source document and financial ledger can disagree, especially after edits or partial failures.
-
-**Plan**
-- Move accounting side effects out of model `save()` into explicit application services (e.g. `post_sale()`, `post_purchase()`, `record_payment()`).
-- Use `transaction.atomic()` around the complete business operation.
-- Prefer a ledger with linked source documents and immutable posted entries; corrections should create reversal/adjustment entries.
-- Support multiple payments and payment history instead of relying only on one `amount_payed` field.
-- Add a reconciliation report: source totals vs ledger totals vs cash balance.
-- Do not silently swallow exceptions; log them and fail the operation if required accounting entries cannot be written.
-
-### B. Production and security
-
-#### B1. Database URL configuration appears unused
-**Evidence observed**
-- `dj_database_url` is imported in `zeta/settings.py`, but `DATABASES` is assembled from `DB_ENGINE` and `DB_NAME`; `DATABASE_URL` is not visibly parsed.
-- The default database name is the literal `sqlite3`.
-
-**Plan**
-- Use one explicit environment-based database configuration, preferably `dj_database_url.config()` when `DATABASE_URL` is supplied, with a deliberate local-development fallback.
-- Fail fast if production database configuration is missing.
-- Document environment variables in `.env.example`; never commit real secrets.
-- Test migrations and backup/restore against the same database engine used in production.
-
-#### B2. Static/media and development middleware need a production review
-**Evidence observed**
-- WhiteNoise is present in requirements but its middleware is not enabled in the reviewed settings.
-- `django_browser_reload` is installed and included in middleware without a visible DEBUG-only guard.
-- `zeta/urls.py` and `zetaapp/urls.py` append static/media serving when DEBUG is enabled; this is appropriate for development, not a production media strategy.
-
-**Plan**
-- Configure WhiteNoise (or the hosting provider's static-file mechanism) deliberately and run `collectstatic` during deployment.
-- Enable browser reload middleware and routes only in development.
-- Serve uploaded media through a controlled storage backend; validate file types and sizes.
-- Run Django's `check --deploy` and resolve all relevant warnings for the actual hosting setup.
-
-#### B3. Harden production security settings
-**Evidence observed**
-- `SECRET_KEY` is read from the environment but has no explicit fail-fast validation in the reviewed settings.
-- `ALLOWED_HOSTS` is split without trimming whitespace.
-- Secure cookie, HTTPS redirect, HSTS, and CSRF trusted-origin settings are not visible in the reviewed settings.
-
-**Plan**
-- Require a non-empty production secret key and parse allowed hosts with whitespace trimming.
-- Configure HTTPS, secure session/CSRF cookies, HSTS, proxy SSL headers, and CSRF trusted origins according to the real reverse-proxy/hosting setup.
-- Keep DEBUG off in production and separate development/production settings.
-- Review password reset, session expiry, login throttling, and permission behavior.
-
-#### B4. Dependency lists need cleanup and reproducibility
-**Evidence observed**
-- `requirements.txt` contains development and production dependencies together, including heavy OCR/image/PDF packages.
-- `requirements-prod.txt` is a smaller production list, but dependency compatibility and installability were not tested in this review.
-- The entry `opencv` should be checked against the intended installable package (commonly `opencv-python-headless` for server use, if needed).
-
-**Plan**
-- Separate base, development, and production dependencies only where it improves deployment clarity.
-- Pin tested versions and generate a reproducible lock/constraints file.
-- Remove unused packages after checking imports and deployment needs.
-- Test clean installation in the target Python version and hosting environment.
-
-### C. Maintainability and quality
-
-#### C1. Automated tests appear incomplete
-**Evidence observed**
-- Several app-level `tests.py` files in the repository tree are only placeholder-sized.
-- The settings file disables migrations during tests, which can make test behavior differ from real deployment migration behavior.
-
-**Plan**
-- Add tests around business-critical services first: sales, purchases, stock, debt/receivable, afkiran settlement, payroll, and ownership permissions.
-- Keep a small integration test suite using real migrations.
-- Add CI to run formatting/linting, Django system checks, and tests on each pull request.
-- Test against the production database engine in CI where feasible.
-
-#### C2. README installation instructions are stale/inconsistent
-**Evidence observed**
-- README says `cd template`, while the repository root contains `manage.py`.
-- It does not document required environment variables, production deployment, OCR setup, or current project architecture.
-- The README describes features but not workflows, data relationships, or known limitations.
-
-**Plan**
-- Rewrite setup instructions for the actual root directory and supported operating systems.
-- Document environment setup, migrations, static files, test commands, deployment, backups, and troubleshooting.
-- Add an architecture diagram and screenshots that match the current UI.
-
-#### C3. Data model boundaries need clarification
-**Evidence observed**
-- Product and category names are globally unique in reviewed models despite records having an owner; this may prevent different businesses from using the same product name.
-- Product/category relationships use cascading deletion in places where historical transaction records may need to remain readable.
-- Multiple overlapping concepts exist for stock, manual transactions, purchases, and profit calculations.
-
-**Plan**
-- Decide whether the app is single-business or multi-tenant. If multi-tenant, use per-owner uniqueness constraints (e.g. unique owner + product name/code).
-- Protect historical transaction lines from accidental product deletion; prefer inactive/archived products or `PROTECT` where appropriate.
-- Define the source of truth for stock, cash, debt, receivables, and profit.
-- Document model relationships and add database constraints for valid values and positive quantities.
+1. **P0 — Integritas data dan pemisahan data pengguna:** filter kepemilikan data, transaksi atomik, ketepatan pergerakan stok, dan presisi nilai uang.
+2. **P1 — Kesiapan produksi dan keamanan:** pengaturan aplikasi, konfigurasi database, pengelolaan file statis/media, autentikasi, dan otorisasi.
+3. **P1 — Pengujian dan pemantauan:** pengujian yang bermakna, pencatatan error, serta verifikasi backup dan pemulihan.
+4. **P2 — Peningkatan alur bisnis:** buku pergerakan stok, saldo pemasok/pelanggan, serta laporan HPP dan laba yang akurat.
+5. **P3 — Inovasi pembeda:** analitik operasional, input berbantuan OCR, asisten bisnis AI, notifikasi, dan alur kerja ramah perangkat seluler.
 
 ---
 
-## 3. Product innovations worth prioritizing
+## 2. Temuan dari audit kode
 
-These are product proposals, not features confirmed to exist today.
+### A. Kritis / prioritas tinggi
 
-| Priority | Innovation | Business value | Suggested first version |
+#### A1. Pembatasan data berdasarkan pemilik belum konsisten sehingga data bisnis berisiko tercampur atau diakses pengguna lain
+
+**Bukti yang ditemukan**
+- `afkiran_list` menggunakan `Afkiran.objects.all()`, bukan memfilter berdasarkan `owner=request.user`.
+- `afkiran_create` mengambil data `Sale` berdasarkan ID tanpa memeriksa apakah penjualan tersebut milik pengguna yang sedang login.
+- `afkiran_update`, `afkiran_detail`, dan `afkiran_settle` juga mengambil data afkiran berdasarkan ID tanpa pemeriksaan pemilik yang konsisten.
+- View `profile_edit` yang ditinjau belum dilindungi oleh `login_required`.
+- Sejumlah model bisnis memiliki kolom pemilik, tetapi data terkait seperti stok/stock-in belum secara konsisten memiliki atau memvalidasi hubungan kepemilikan.
+
+**Mengapa ini penting**  
+Pengguna hanya boleh melihat dan mengubah data penjualan, afkiran, pelanggan, produk, karyawan, dan keuangan miliknya sendiri. Menyembunyikan tautan di template bukanlah mekanisme otorisasi.
+
+**Rencana perbaikan**
+- Terapkan `login_required` pada setiap halaman dan tindakan yang bersifat privat.
+- Batasi setiap pencarian objek berdasarkan pengguna yang sedang login, misalnya `get_object_or_404(Afkiran, pk=pk, owner=request.user)`.
+- Batasi juga pencarian objek terkait: penjualan, produk, pelanggan, karyawan, atau kategori yang dikirim dari browser harus benar-benar milik pengguna tersebut.
+- Tambahkan pengujian yang membuktikan bahwa Pengguna A tidak dapat melihat daftar, membuka, mengubah, menyelesaikan, menghapus, atau menghubungkan data milik Pengguna B.
+- Audit seluruh URL/view, bukan hanya modul yang dijadikan sampel, sebelum menyatakan pemisahan data pengguna sudah aman.
+
+#### A2. Perubahan stok belum aman untuk dibatalkan dan belum mencegah pemrosesan berulang
+
+**Bukti yang ditemukan**
+- `StockIn.save()` menambah stok setiap kali objek disimpan, bukan hanya ketika data stock-in baru dibuat.
+- Implementasi yang ditinjau tidak mengembalikan stok ketika data stock-in diedit atau dihapus.
+- Stok juga diperbarui dalam alur pembelian/penjualan, sehingga beberapa jalur perubahan stok perlu disatukan dengan aturan yang konsisten.
+- Model stok dan stock-in belum terlihat memastikan bahwa produk tersebut milik pengguna yang sedang melakukan tindakan.
+
+**Mengapa ini penting**  
+Penyimpanan berulang, pengeditan, percobaan ulang, atau penghapusan dapat menyebabkan saldo stok berbeda dari riwayat pergerakan barang yang sebenarnya.
+
+**Rencana perbaikan**
+- Buat satu layanan pengelolaan pergerakan stok dan buku riwayat `StockMovement` dengan jenis MASUK, KELUAR, PENYESUAIAN, dan RETUR.
+- Setiap pergerakan harus mencatat produk, jumlah, dokumen sumber, pelaku, waktu, dan alasan.
+- Simpan dokumen sumber, detail barang, dan pergerakan stok dalam satu blok `transaction.atomic()`.
+- Cegah pemrosesan ganda menggunakan kunci unik dokumen sumber/pergerakan atau idempotency key.
+- Jangan mengubah stok sekali lagi ketika dokumen lama hanya diedit. Hitung selisih perubahan atau gunakan proses pembatalan dan pencatatan ulang yang terkontrol.
+- Penghapusan harus menggunakan prosedur pembalikan yang terdokumentasi. Pertahankan jejak audit, jangan menghilangkan riwayat secara diam-diam.
+- Tambahkan pengujian rekonsiliasi untuk proses buat, edit, hapus, pengiriman formulir ganda, dan pembaruan bersamaan.
+
+#### A3. Nominal keuangan pada transaksi utama menggunakan tipe data pecahan mengambang (FloatField)
+
+**Bukti yang ditemukan**
+- Penjualan, pembelian, detail afkiran, dan sejumlah biaya operasional menggunakan `FloatField`.
+
+**Mengapa ini penting**  
+Tipe data floating-point dapat menghasilkan selisih pembulatan pada nominal uang dan laporan.
+
+**Rencana perbaikan**
+- Migrasikan nominal uang serta berat/jumlah yang membutuhkan presisi ke `DecimalField` dengan ketelitian yang ditentukan secara eksplisit.
+- Gunakan Python `Decimal` sejak input tervalidasi, proses perhitungan, hingga penyimpanan. Hindari mengubah nominal uang menjadi `float`.
+- Tetapkan satu kebijakan pembulatan, misalnya rupiah utuh atau dua angka desimal, lalu terapkan secara konsisten.
+- Tambahkan pengujian regresi untuk total, diskon, uang muka, kembalian, utang/piutang, biaya operasional, dan laba.
+- Siapkan migrasi data dan backup sebelum mengubah kolom yang sudah berisi data.
+
+#### A4. Method `save()` pada model membuat perubahan keuangan yang berisiko tidak konsisten
+
+**Bukti yang ditemukan**
+- `Sale.save()` dan `Purchase.save()` membuat catatan transaksi kas serta utang/piutang hanya ketika data pertama kali dibuat.
+- Error pada proses tersebut ditangkap dan hanya dicetak, sementara transaksi utama mungkin sudah tersimpan.
+- Perubahan nominal pembayaran setelah transaksi dibuat belum terlihat memperbarui catatan buku keuangan awal melalui method tersebut.
+
+**Mengapa ini penting**  
+Dokumen transaksi dan buku keuangan dapat menunjukkan angka yang berbeda, terutama setelah pengeditan atau kegagalan proses sebagian.
+
+**Rencana perbaikan**
+- Pindahkan efek samping akuntansi dari method model `save()` ke layanan aplikasi yang jelas, misalnya `post_sale()`, `post_purchase()`, dan `record_payment()`.
+- Gunakan `transaction.atomic()` untuk seluruh proses bisnis terkait.
+- Utamakan buku besar yang terhubung dengan dokumen sumber dan memiliki catatan transaksi yang tidak diubah sembarangan. Koreksi dilakukan melalui catatan pembalik/penyesuaian.
+- Dukung pembayaran bertahap dan riwayat pembayaran, jangan hanya mengandalkan satu kolom `amount_payed`.
+- Tambahkan laporan rekonsiliasi antara total dokumen sumber, buku keuangan, dan saldo kas.
+- Jangan mengabaikan exception secara diam-diam. Catat error dan gagalkan proses jika catatan akuntansi yang wajib dibuat tidak berhasil disimpan.
+
+### B. Kesiapan produksi dan keamanan
+
+#### B1. Konfigurasi database menggunakan URL tampaknya belum diterapkan
+
+**Bukti yang ditemukan**
+- `dj_database_url` diimpor dalam `zeta/settings.py`, tetapi `DATABASES` disusun dari `DB_ENGINE` dan `DB_NAME`; penggunaan `DATABASE_URL` belum terlihat.
+- Nama database bawaan menggunakan teks literal `sqlite3`.
+
+**Rencana perbaikan**
+- Gunakan satu konfigurasi database berbasis environment variable secara eksplisit. Utamakan `dj_database_url.config()` ketika `DATABASE_URL` tersedia, dengan konfigurasi cadangan lokal yang disengaja.
+- Hentikan aplikasi dengan pesan yang jelas jika konfigurasi database produksi belum tersedia.
+- Dokumentasikan environment variable dalam `.env.example`; jangan pernah memasukkan secret asli ke repository.
+- Uji migrasi serta backup/pemulihan menggunakan jenis database yang sama dengan lingkungan produksi.
+
+#### B2. Pengaturan file statis/media dan middleware pengembangan perlu ditinjau untuk produksi
+
+**Bukti yang ditemukan**
+- WhiteNoise tercantum dalam requirements, tetapi middleware-nya belum diaktifkan pada pengaturan yang ditinjau.
+- `django_browser_reload` terpasang dan dimasukkan ke middleware tanpa pembatasan khusus DEBUG yang terlihat.
+- `zeta/urls.py` dan `zetaapp/urls.py` menambahkan layanan file statis/media ketika DEBUG aktif. Ini sesuai untuk pengembangan, bukan strategi pengelolaan media produksi.
+
+**Rencana perbaikan**
+- Konfigurasikan WhiteNoise atau mekanisme file statis dari penyedia hosting secara sengaja, lalu jalankan `collectstatic` saat deployment.
+- Aktifkan middleware dan URL browser reload hanya pada lingkungan pengembangan.
+- Layani file media yang diunggah melalui penyimpanan yang terkontrol; validasi jenis dan ukuran file.
+- Jalankan pemeriksaan Django `check --deploy` dan selesaikan peringatan yang relevan dengan konfigurasi hosting sebenarnya.
+
+#### B3. Perkuat pengaturan keamanan produksi
+
+**Bukti yang ditemukan**
+- `SECRET_KEY` dibaca dari environment variable, tetapi belum terlihat pemeriksaan eksplisit yang menghentikan aplikasi jika nilainya kosong.
+- `ALLOWED_HOSTS` dipisahkan tanpa membersihkan spasi di setiap nilai.
+- Pengaturan cookie aman, pengalihan HTTPS, HSTS, dan CSRF trusted origins belum terlihat pada konfigurasi yang ditinjau.
+
+**Rencana perbaikan**
+- Wajibkan SECRET_KEY produksi yang tidak kosong dan parsing allowed hosts dengan pembersihan spasi.
+- Konfigurasikan HTTPS, cookie session/CSRF yang aman, HSTS, proxy SSL headers, dan CSRF trusted origins sesuai pengaturan reverse proxy/hosting sebenarnya.
+- Pastikan DEBUG nonaktif di produksi dan pisahkan konfigurasi pengembangan serta produksi.
+- Tinjau fitur reset kata sandi, masa berlaku sesi, pembatasan percobaan login, dan perilaku permission.
+
+#### B4. Daftar dependency perlu dirapikan dan dibuat konsisten
+
+**Bukti yang ditemukan**
+- `requirements.txt` mencampur dependency pengembangan dan produksi, termasuk paket OCR/gambar/PDF yang cukup berat.
+- `requirements-prod.txt` memiliki daftar produksi yang lebih kecil, tetapi kompatibilitas dan keberhasilan instalasinya belum diuji dalam audit ini.
+- Entri `opencv` perlu diperiksa apakah sesuai dengan paket yang memang ingin dipasang (untuk server, jika dibutuhkan, umumnya dapat menggunakan `opencv-python-headless`).
+
+**Rencana perbaikan**
+- Pisahkan dependency dasar, pengembangan, dan produksi jika memang membuat deployment lebih jelas.
+- Kunci versi yang sudah diuji dan buat file lock/constraints yang dapat direproduksi.
+- Hapus paket yang tidak digunakan setelah memeriksa import dan kebutuhan deployment.
+- Uji instalasi bersih pada versi Python dan lingkungan hosting yang menjadi target.
+
+### C. Pemeliharaan dan kualitas kode
+
+#### C1. Pengujian otomatis tampaknya belum lengkap
+
+**Bukti yang ditemukan**
+- Beberapa file `tests.py` pada aplikasi di repository hanya berisi placeholder atau masih sangat minim.
+- File settings menonaktifkan migrasi ketika pengujian berjalan. Hal ini dapat membuat perilaku database pengujian berbeda dari proses deployment sebenarnya.
+
+**Rencana perbaikan**
+- Tambahkan pengujian untuk layanan yang penting bagi bisnis terlebih dahulu: penjualan, pembelian, stok, utang/piutang, penyelesaian afkiran, penggajian, dan hak akses kepemilikan data.
+- Pertahankan sejumlah kecil pengujian integrasi yang menggunakan migrasi sungguhan.
+- Tambahkan CI untuk menjalankan formatting/linting, pemeriksaan sistem Django, dan test pada setiap pull request.
+- Jika memungkinkan, lakukan pengujian CI menggunakan jenis database yang sama dengan produksi.
+
+#### C2. Petunjuk instalasi README sudah tidak sesuai atau belum lengkap
+
+**Bukti yang ditemukan**
+- README menyebut `cd template`, sedangkan direktori utama repository memiliki `manage.py`.
+- README belum mendokumentasikan environment variable yang diperlukan, deployment produksi, konfigurasi OCR, atau arsitektur proyek saat ini.
+- README menjelaskan fitur, tetapi belum menjelaskan alur kerja, hubungan data, atau keterbatasan yang diketahui.
+
+**Rencana perbaikan**
+- Tulis ulang petunjuk setup sesuai direktori utama dan sistem operasi yang didukung.
+- Dokumentasikan konfigurasi environment, migrasi, file statis, perintah test, deployment, backup, dan pemecahan masalah.
+- Tambahkan diagram arsitektur serta screenshot yang sesuai dengan tampilan aplikasi saat ini.
+
+#### C3. Batas tanggung jawab antar-model data perlu diperjelas
+
+**Bukti yang ditemukan**
+- Nama produk dan kategori bersifat unik secara global pada model yang ditinjau, meskipun data memiliki pemilik. Hal ini berpotensi mencegah bisnis berbeda menggunakan nama produk yang sama.
+- Relasi produk/kategori menggunakan penghapusan berantai pada beberapa bagian, padahal transaksi historis mungkin perlu tetap dapat dibaca.
+- Ada beberapa konsep yang saling tumpang tindih untuk stok, transaksi manual, pembelian, dan perhitungan laba.
+
+**Rencana perbaikan**
+- Tentukan apakah aplikasi ditujukan untuk satu bisnis atau banyak bisnis (multi-tenant). Jika multi-tenant, gunakan batas keunikan per pemilik, misalnya kombinasi pemilik + nama/kode produk.
+- Lindungi detail transaksi historis dari penghapusan produk yang tidak disengaja. Pertimbangkan status nonaktif/arsip atau `PROTECT` jika sesuai.
+- Tetapkan sumber data utama untuk stok, kas, utang, piutang, dan laba.
+- Dokumentasikan hubungan antar-model dan tambahkan constraint database untuk nilai yang valid serta jumlah yang positif.
+
+---
+
+## 3. Inovasi produk yang layak diprioritaskan
+
+Bagian ini merupakan usulan pengembangan produk, bukan fitur yang dipastikan sudah tersedia saat ini.
+
+| Prioritas | Inovasi | Manfaat bisnis | Versi awal yang disarankan |
 |---|---|---|---|
-| P1 | Stock movement ledger | Accurate inventory and traceability | IN/OUT/ADJUSTMENT history with source document |
-| P1 | Customer/supplier account ledger | Clear unpaid balances and payment history | Per-party statement, due date, payment entries |
-| P1 | Profit & HPP engine | Know real margin after shrinkage and operating costs | Costing by batch/lot, configurable cost allocation |
-| P2 | Low-stock and unusual-stock alerts | Reduce missed replenishment and stock discrepancies | Thresholds and daily dashboard notifications |
-| P2 | Batch/production tracking | Follow material from incoming PVC to sorting/grinding/output | Batch ID, input weight, shrinkage, output weight, yield |
-| P2 | Barcode/QR on products and invoices | Faster counter workflow and fewer typing errors | Generate and scan product code / invoice QR |
-| P2 | OCR-assisted purchase/sales entry | Reduce manual typing | OCR extracts draft items; user confirms before saving |
-| P2 | Mobile-first weighing workflow | Easier use near the scale/warehouse | Large numeric input, quick item selection, offline draft |
-| P3 | AI business copilot (ChimiAI) | Turn records into actionable insights | Read-only answers with date range, source totals, and links |
-| P3 | WhatsApp invoice/reminder workflow | Faster customer communication | User-approved invoice sharing and payment reminders |
-| P3 | Role-based access and approval | Safer operations as staff count grows | Owner, admin, cashier, warehouse, finance roles |
-| P3 | Multi-branch support | Support growth beyond one operating location | Branch-scoped stock, users, and reporting |
+| P1 | Buku pergerakan stok | Stok akurat dan mudah ditelusuri | Riwayat MASUK/KELUAR/PENYESUAIAN dengan dokumen sumber |
+| P1 | Buku rekening pelanggan/pemasok | Saldo belum dibayar dan riwayat pembayaran lebih jelas | Mutasi per pihak, jatuh tempo, dan catatan pembayaran |
+| P1 | Mesin perhitungan laba dan HPP | Mengetahui margin riil setelah penyusutan dan biaya operasional | Perhitungan biaya per batch/lot dengan alokasi biaya yang dapat diatur |
+| P2 | Notifikasi stok minimum dan stok tidak wajar | Mengurangi keterlambatan pembelian dan selisih stok | Batas minimum dan notifikasi harian di dashboard |
+| P2 | Pelacakan batch/produksi | Menelusuri material sejak PVC masuk hingga penyortiran/penggilingan/hasil keluar | ID batch, berat masuk, penyusutan, berat hasil, dan yield |
+| P2 | Barcode/QR produk dan nota | Mempercepat transaksi dan mengurangi kesalahan input | Membuat dan memindai kode produk/QR nota |
+| P2 | Input pembelian/penjualan berbantuan OCR | Mengurangi pengetikan manual | OCR mengambil data menjadi draft; pengguna memeriksa sebelum menyimpan |
+| P2 | Alur penimbangan yang mengutamakan ponsel | Memudahkan penggunaan di dekat timbangan/gudang | Input angka besar, pemilihan barang cepat, dan draft offline |
+| P3 | Asisten bisnis AI (ChimiAI) | Mengubah catatan transaksi menjadi wawasan yang berguna | Jawaban hanya-baca dengan rentang tanggal, total sumber, dan tautan |
+| P3 | Alur nota/pengingat melalui WhatsApp | Mempercepat komunikasi dengan pelanggan | Pengiriman nota dan pengingat pembayaran yang disetujui pengguna |
+| P3 | Hak akses berbasis peran dan persetujuan | Operasional lebih aman saat jumlah karyawan bertambah | Peran pemilik, admin, kasir, gudang, dan keuangan |
+| P3 | Dukungan banyak cabang | Mendukung ekspansi lebih dari satu lokasi | Stok, pengguna, dan laporan berdasarkan cabang |
 
-### Strongest differentiator: batch-level recycling profitability
+### Pembeda terkuat: perhitungan keuntungan daur ulang berdasarkan batch
 
-For a PVC/pralon grinding operation, a generic POS is not enough. Build a traceable flow:
+Untuk usaha penggilingan PVC/pralon, POS umum saja belum cukup. Bangun alur yang dapat ditelusuri:
 
-1. Record incoming material by supplier, material type, gross/net weight, purchase price, and date.
-2. Assign a batch/lot number.
-3. Record sorting results and rejected/afkiran material.
-4. Record grinding output, shrinkage, labor, fuel, transport, and other costs.
-5. Record outgoing product by buyer, weight, and selling price.
-6. Calculate yield, cost per kg, gross margin, net margin, and cash realization for each batch.
+1. Catat material masuk berdasarkan pemasok, jenis material, berat kotor/bersih, harga beli, dan tanggal.
+2. Berikan nomor batch/lot.
+3. Catat hasil penyortiran dan material afkiran/penolakan.
+4. Catat hasil penggilingan, penyusutan, tenaga kerja, bahan bakar, transportasi, dan biaya lainnya.
+5. Catat barang keluar berdasarkan pembeli, berat, dan harga jual.
+6. Hitung yield, HPP per kg, margin kotor, margin bersih, dan realisasi kas untuk setiap batch.
 
-This would make the product more specialized and valuable than a generic point-of-sale application.
+Fitur ini akan membuat produk jauh lebih khusus dan bernilai dibandingkan aplikasi point of sale biasa.
 
-### AI assistant guardrails
+### Batasan keamanan untuk asisten AI
 
-ChimiAI should initially be a **read-only analyst**, not an unrestricted agent that edits money or inventory.
+ChimiAI sebaiknya pada tahap awal berfungsi sebagai **analis hanya-baca**, bukan agen bebas yang dapat mengubah uang atau stok.
 
-- Answer only from authorized, owner-scoped records.
-- Always show date range, definitions, and source totals behind a number.
-- Distinguish revenue, cash received, unpaid receivable, gross profit, and net profit.
-- Say when data is incomplete or inconsistent.
-- Require explicit human confirmation for any future write action.
-- Log prompts/actions and never expose another user's data.
-
----
-
-## 4. Implementation roadmap
-
-### Phase 0 — Stabilize and protect data (Week 1)
-- [ ] Create a verified database backup and test restoring it to a separate environment.
-- [ ] Inventory all views/URLs and map which models they read/write.
-- [ ] Fix owner scoping for afkiran, profile, sales, purchases, products, customers, employees, and related objects.
-- [ ] Add tests for cross-user access denial.
-- [ ] Disable development-only middleware/routes in production.
-- [ ] Verify current production settings and run Django deployment checks.
-
-**Exit criteria:** no cross-user object access in tested critical flows; backup restore demonstrated; production configuration documented.
-
-### Phase 1 — Financial and inventory correctness (Weeks 2–3)
-- [ ] Design a stock movement ledger and migrate existing stock balances safely.
-- [ ] Centralize stock changes in one service.
-- [ ] Move sale/purchase ledger creation out of model `save()` methods.
-- [ ] Make sales, purchases, details, payments, ledger entries, and stock movements atomic.
-- [ ] Add payment history and debt/receivable reconciliation.
-- [ ] Plan and test FloatField-to-DecimalField migration.
-
-**Exit criteria:** repeated requests do not duplicate movements; edited/reversed transactions reconcile; totals are deterministic.
-
-### Phase 2 — Testing, deployment, and maintainability (Week 4)
-- [ ] Add unit and integration tests for the critical workflows.
-- [ ] Add CI checks for tests, Django checks, and code quality.
-- [ ] Clean dependency files and test a clean deployment install.
-- [ ] Improve logs and user-safe error handling.
-- [ ] Update README and environment documentation.
-- [ ] Verify scheduled backups and recovery procedure.
-
-**Exit criteria:** clean setup works from README; CI passes; production deployment and restore steps are repeatable.
-
-### Phase 3 — Business intelligence and workflow improvements (Weeks 5–6)
-- [ ] Implement batch/lot tracking from incoming material to outgoing product.
-- [ ] Implement yield, shrinkage, HPP, and margin calculations.
-- [ ] Add supplier/customer statements and payment reminders.
-- [ ] Add low-stock alerts and operational dashboard.
-- [ ] Improve mobile usability for weighing and warehouse work.
-
-**Exit criteria:** owner can trace a batch and explain its actual cost, output, margin, and unpaid balance.
-
-### Phase 4 — Controlled innovation (After core stability)
-- [ ] Improve OCR into a reviewable draft workflow with validation.
-- [ ] Upgrade ChimiAI to read-only business analytics with citations to internal records.
-- [ ] Add barcode/QR workflows.
-- [ ] Add role-based permissions and approval flows.
-- [ ] Consider multi-branch support only when the business requires it.
-
-**Exit criteria:** each feature has measurable time saved, error reduction, or improved decision quality.
+- Jawab hanya berdasarkan data yang diizinkan dan sudah dibatasi sesuai pemiliknya.
+- Selalu tampilkan rentang tanggal, definisi, dan total sumber di balik suatu angka.
+- Bedakan omzet, kas yang diterima, piutang yang belum dibayar, laba kotor, dan laba bersih.
+- Beri tahu pengguna jika data tidak lengkap atau tidak konsisten.
+- Wajibkan konfirmasi manusia secara eksplisit untuk setiap tindakan tulis di masa mendatang.
+- Catat prompt/tindakan dan jangan pernah membuka data milik pengguna lain.
 
 ---
 
-## 5. Suggested technical structure
+## 4. Peta jalan implementasi
 
-Avoid a large rewrite. Refactor incrementally around business services:
+### Fase 0 — Stabilkan dan lindungi data (Minggu 1)
+- [ ] Buat backup database yang terverifikasi dan uji pemulihannya di lingkungan terpisah.
+- [ ] Inventarisasi seluruh view/URL dan petakan model apa saja yang dibaca/diubah.
+- [ ] Perbaiki pembatasan kepemilikan data pada afkiran, profil, penjualan, pembelian, produk, pelanggan, karyawan, dan objek terkait.
+- [ ] Tambahkan pengujian untuk memastikan akses lintas pengguna ditolak.
+- [ ] Nonaktifkan middleware/URL khusus pengembangan pada produksi.
+- [ ] Verifikasi pengaturan produksi saat ini dan jalankan pemeriksaan deployment Django.
+
+**Kriteria selesai:** tidak ada akses lintas pengguna pada alur penting yang diuji; pemulihan backup berhasil dibuktikan; konfigurasi produksi terdokumentasi.
+
+### Fase 1 — Ketepatan keuangan dan inventaris (Minggu 2–3)
+- [ ] Rancang buku pergerakan stok dan migrasikan saldo stok lama dengan aman.
+- [ ] Pusatkan perubahan stok dalam satu service.
+- [ ] Pindahkan pembuatan catatan keuangan penjualan/pembelian dari method model `save()`.
+- [ ] Buat proses penjualan, pembelian, detail, pembayaran, catatan buku keuangan, dan pergerakan stok berjalan secara atomik.
+- [ ] Tambahkan riwayat pembayaran dan rekonsiliasi utang/piutang.
+- [ ] Rencanakan dan uji migrasi FloatField ke DecimalField.
+
+**Kriteria selesai:** permintaan berulang tidak menggandakan pergerakan; transaksi yang diedit/dibatalkan tetap dapat direkonsiliasi; total perhitungan konsisten.
+
+### Fase 2 — Pengujian, deployment, dan pemeliharaan (Minggu 4)
+- [ ] Tambahkan unit test dan integration test untuk alur kerja penting.
+- [ ] Tambahkan pemeriksaan CI untuk test, pemeriksaan Django, dan kualitas kode.
+- [ ] Rapikan file dependency dan uji instalasi deployment dari kondisi bersih.
+- [ ] Tingkatkan pencatatan log dan penanganan error yang aman bagi pengguna.
+- [ ] Perbarui README dan dokumentasi environment.
+- [ ] Verifikasi backup terjadwal dan prosedur pemulihan.
+
+**Kriteria selesai:** instalasi baru berhasil mengikuti README; CI lulus; deployment produksi dan langkah pemulihan dapat diulang.
+
+### Fase 3 — Intelijen bisnis dan peningkatan alur kerja (Minggu 5–6)
+- [ ] Terapkan pelacakan batch/lot dari material masuk hingga barang keluar.
+- [ ] Terapkan perhitungan yield, penyusutan, HPP, dan margin.
+- [ ] Tambahkan laporan rekening pemasok/pelanggan dan pengingat pembayaran.
+- [ ] Tambahkan notifikasi stok minimum dan dashboard operasional.
+- [ ] Tingkatkan kenyamanan penggunaan melalui ponsel untuk aktivitas penimbangan dan gudang.
+
+**Kriteria selesai:** pemilik dapat menelusuri suatu batch dan menjelaskan biaya riil, hasil produksi, margin, serta saldo yang belum dibayar.
+
+### Fase 4 — Inovasi secara terkontrol (Setelah fondasi stabil)
+- [ ] Tingkatkan OCR menjadi alur draft yang dapat diperiksa dan divalidasi pengguna.
+- [ ] Kembangkan ChimiAI menjadi analisis bisnis hanya-baca dengan referensi ke catatan internal.
+- [ ] Tambahkan alur barcode/QR.
+- [ ] Tambahkan hak akses berbasis peran dan alur persetujuan.
+- [ ] Pertimbangkan dukungan banyak cabang hanya ketika kebutuhan bisnis sudah ada.
+
+**Kriteria selesai:** setiap fitur memiliki ukuran keberhasilan yang jelas, seperti waktu kerja yang dihemat, penurunan kesalahan, atau peningkatan kualitas keputusan.
+
+---
+
+## 5. Struktur teknis yang disarankan
+
+Hindari penulisan ulang aplikasi secara besar-besaran. Lakukan refaktor bertahap dengan memisahkan layanan bisnis:
 
 ```text
 apps/
@@ -288,18 +299,18 @@ apps/
   customers/
   inventory/
     models.py
-    services.py       # stock movement and reconciliation
+    services.py       # pergerakan stok dan rekonsiliasi
   sales/
     models.py
-    services.py       # create sale, payment, reversal
+    services.py       # membuat penjualan, pembayaran, pembatalan
   purchases/
     models.py
-    services.py       # receive purchase, payment, reversal
+    services.py       # menerima pembelian, pembayaran, pembatalan
   finance/
     models.py
-    services.py       # cash ledger, debt, receivable, reports
+    services.py       # buku kas, utang, piutang, laporan
   production/
-    models.py         # batches, sorting, grinding, yield
+    models.py         # batch, penyortiran, penggilingan, yield
   workforce/
   analytics/
   assistant/
@@ -310,39 +321,39 @@ config/
     production.py
 ```
 
-This is a target direction, not a requirement to rename all current apps immediately. Preserve existing URLs and data while extracting services and tests.
+Struktur ini adalah arah pengembangan, bukan kewajiban untuk langsung mengganti nama seluruh aplikasi yang ada. Pertahankan URL dan data yang sudah berjalan sambil memisahkan service dan pengujian secara bertahap.
 
 ---
 
-## 6. First sprint task list
+## 6. Daftar pekerjaan sprint pertama
 
-Start with these small, reviewable changes:
+Mulai dari perubahan kecil yang mudah ditinjau:
 
-1. Audit every private view for `login_required` and owner-scoped querysets.
-2. Fix afkiran list/detail/update/settle/create authorization.
-3. Protect profile editing and ensure a user can edit only their own profile.
-4. Add tests for cross-user access in sales, purchases, afkiran, products, customers, and employees.
-5. Remove repeated stock mutations from `StockIn.save()`; introduce a tested stock service.
-6. Add a test proving stock does not change when an existing stock-in record is saved twice.
-7. Make production database parsing explicit and guard development-only middleware.
-8. Add logging for failures in financial posting; stop swallowing accounting exceptions.
-9. Add a reconciliation command/report for stock and cash ledger.
-10. Update README setup and deployment instructions.
+1. Audit setiap view privat untuk memastikan penggunaan `login_required` dan queryset yang dibatasi berdasarkan pemilik.
+2. Perbaiki otorisasi daftar/detail/update/settle/create pada afkiran.
+3. Lindungi pengeditan profil dan pastikan pengguna hanya dapat mengubah profil miliknya sendiri.
+4. Tambahkan pengujian akses lintas pengguna pada penjualan, pembelian, afkiran, produk, pelanggan, dan karyawan.
+5. Hilangkan perubahan stok berulang dari `StockIn.save()`; buat stock service yang sudah diuji.
+6. Tambahkan pengujian bahwa stok tidak berubah ketika data stock-in yang sama disimpan dua kali.
+7. Buat parsing konfigurasi database produksi menjadi eksplisit dan batasi middleware khusus pengembangan.
+8. Tambahkan logging untuk kegagalan pencatatan keuangan; hentikan kebiasaan mengabaikan exception akuntansi.
+9. Buat perintah/laporan rekonsiliasi untuk stok dan buku kas.
+10. Perbarui petunjuk setup dan deployment di README.
 
-## 7. Metrics to track
+## 7. Metrik yang perlu dipantau
 
-- Stock discrepancy: system quantity vs physical count.
-- Unreconciled financial entries: source documents without matching ledger postings.
-- Transaction correction rate.
-- Average time to record a purchase/sale.
-- OCR draft acceptance and correction rate.
-- Batch yield and shrinkage percentage.
-- Gross and net margin by material/batch.
-- Outstanding receivables and average collection time.
-- Backup restore success and duration.
+- Selisih stok: jumlah menurut sistem dibandingkan hasil hitung fisik.
+- Catatan keuangan yang belum direkonsiliasi: dokumen sumber tanpa catatan buku keuangan yang sesuai.
+- Tingkat koreksi transaksi.
+- Rata-rata waktu pencatatan pembelian/penjualan.
+- Tingkat draft OCR yang diterima dan jumlah koreksinya.
+- Yield batch dan persentase penyusutan.
+- Margin kotor dan bersih per material/batch.
+- Total piutang yang belum tertagih dan rata-rata waktu penagihan.
+- Keberhasilan serta durasi pemulihan backup.
 
-## 8. Audit limitations and next review
+## 8. Batasan audit dan peninjauan berikutnya
 
-This review is based on selected source files on the default branch. It did not run the application, execute migrations, inspect production database data, test templates/JavaScript, inspect every endpoint, or validate live hosting configuration. In particular, the complete sales/purchase flows, ChimiAI implementation, OCR service, and all report calculations deserve a second focused review before deployment decisions.
+Audit ini didasarkan pada sejumlah file sumber yang dipilih dari branch utama. Aplikasi tidak dijalankan; migrasi tidak dieksekusi; data database produksi tidak diperiksa; template/JavaScript tidak diuji; seluruh endpoint tidak diperiksa; dan konfigurasi hosting aktif tidak divalidasi. Secara khusus, alur lengkap penjualan/pembelian, implementasi ChimiAI, layanan OCR, dan seluruh perhitungan laporan perlu ditinjau lebih lanjut sebelum keputusan deployment dibuat.
 
-**Recommendation:** do not start with AI features or a visual redesign. First secure tenant boundaries and make stock/cash/profit calculations trustworthy. Those improvements will benefit every later feature.
+**Rekomendasi:** jangan mulai dari fitur AI atau desain ulang tampilan. Amankan terlebih dahulu batas akses data pengguna dan pastikan perhitungan stok/kas/laba dapat dipercaya. Perbaikan tersebut akan menjadi fondasi bagi seluruh fitur berikutnya.
