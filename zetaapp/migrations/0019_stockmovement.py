@@ -10,7 +10,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("zetaapp", "0018_pegawai_owner_profito_owner_profito2_owner"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
-        ("products", "0001_initial"),
+        ("products", "0006_product_selling_price"),
     ]
 
     operations = [
