@@ -47,6 +47,8 @@ def record_stock_movement(
                 or existing.owner_id != owner.pk
                 or existing.direction != direction
                 or existing.quantity != qty
+                or existing.source_type != source_type
+                or existing.source_id != source_id
             ):
                 raise ValidationError("Kunci pergerakan stok sudah digunakan untuk data berbeda.")
             return existing, False
