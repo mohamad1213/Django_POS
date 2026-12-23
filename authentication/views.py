@@ -3,13 +3,14 @@ from django.shortcuts import render, redirect
 from django.contrib.auth import authenticate, login
 from .forms import LoginForm, SignUpForm
 from django.contrib.auth import logout
+from django.contrib.auth.decorators import login_required
 
 from django.shortcuts import render, redirect, get_object_or_404
 from .models import Profile
 from .forms import ProfileForm
 import sweetify
 
-
+@login_required
 def profile_edit(request, pk=None):
     profile = Profile.objects.all()
     if pk:

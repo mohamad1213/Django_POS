@@ -331,45 +331,4 @@ def get_products_ajax_view(request):
 
     # Return List JSON
     return JsonResponse(data, safe=False)
-# def get_products_ajax_view(request):
-#     if request.method == 'POST':
-#         if is_ajax(request=request):
-#             data = []
-#             term = request.POST.get('term', '').strip()
-
-#             products = Product.objects.filter(
-#                 name__icontains=term, owner=request.user, status="ACTIVE"
-#             ).order_by('name')
-
-#             from purchases.models import PurchaseDetail
-
-#             for product in products[0:15]:
-#                 item = product.to_json()
-
-#                 # Hitung Total Barang Masuk (Beli) dari SaleDetail
-#                 total_masuk = SaleDetail.objects.filter(
-#                     product=product, sale__owner=request.user
-#                 ).aggregate(total=Sum('quantity'))['total'] or 0
-
-#                 # Hitung Total Barang Keluar (Jual) dari PurchaseDetail
-#                 total_keluar = PurchaseDetail.objects.filter(
-#                     product=product, purchase__owner=request.user
-#                 ).aggregate(total=Sum('quantity'))['total'] or 0
-
-#                 # Stok Gudang = Barang Masuk - Barang Keluar
-#                 stock_qty = total_masuk - total_keluar
-
-#                 price_fmt = f"{product.price:,.0f}".replace(",", ".")
-
-#                 item['price'] = product.price
-#                 item['stock_qty'] = stock_qty
-#                 item['total_bought'] = total_masuk
-#                 item['total_sold'] = total_keluar
-#                 item['diff_qty'] = stock_qty  # sama dengan stok gudang
-
-#                 item['text'] = f"{product.name} — Rp {price_fmt} (Stok Gudang: {stock_qty} kg | Masuk: {total_masuk} kg | Keluar: {total_keluar} kg)"
-
-#                 data.append(item)
-
-#             return JsonResponse(data, safe=False)
 

@@ -18,7 +18,7 @@ from django.views.generic import View
 @login_required
 def afkiran_list(request):
     status_filter = request.GET.get('status', 'ALL')
-    afkiran_qs = Afkiran.objects.all().select_related('sale', 'owner', 'sale__customer').order_by('-date_created')
+    afkiran_qs = Afkiran.objecats.filter(owner=request.user).select_related('sale', 'owner', 'sale__customer').order_by('-date_created')
 
     if status_filter in ['PENDING', 'LUNAS']:
         afkiran_qs = afkiran_qs.filter(status=status_filter)
@@ -39,7 +39,7 @@ def afkiran_list(request):
 
 @login_required
 def afkiran_create(request, sale_id):
-    sale = get_object_or_404(Sale, id=sale_id)
+    sale = get_object_or_404(Sale, id=sale_id, owner=request.user)
 
     # Cek jika sale sudah pernah di-afkir
     if sale.is_afkiran or hasattr(sale, 'afkiran'):
@@ -109,7 +109,7 @@ def afkiran_create(request, sale_id):
 
 @login_required
 def afkiran_update(request, afkiran_id):
-    afkiran = get_object_or_404(Afkiran, id=afkiran_id)
+    afkiran = get_object_or_404(Afkiran, id=afkiran_id,owner=request.user)
     sale = afkiran.sale
 
     if request.method == 'POST':
@@ -183,7 +183,7 @@ def afkiran_update(request, afkiran_id):
 
 @login_required
 def afkiran_detail(request, afkiran_id):
-    afkiran = get_object_or_404(Afkiran.objects.select_related('sale', 'owner', 'sale__customer'), id=afkiran_id)
+    afkiran = get_object_or_404(Afkiran.objects.select_related('sale', 'owner', 'sale__customer'), id=afkiran_id, owner=request.user)
     details = afkiran.afkirandetail_set.all()
 
     context = {
