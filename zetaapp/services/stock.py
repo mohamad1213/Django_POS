@@ -93,3 +93,36 @@ def reverse_stock_movement(*, movement, idempotency_key, note="Pembatalan transa
         reference=movement.reference,
         note=note,
     )
+
+def replace_stock_movement(
+    *,
+    movement,
+    new_product,
+    owner,
+    new_quantity,
+    revision_key,
+    reference="",
+    note="Perubahan jumlah transaksi",
+):
+    """Apply an edited transaction as reversal + replacement, preserving history."""
+    with transaction.atomic():
+        locked = StockMovement.objects.select_for_update().get(pk=movement.pk)
+        if locked.owner_id != owner.pk:
+            raise ValidationError("Pergerakan stok bukan milik akun ini.")
+
+        reverse_stock_movement(
+            movement=locked,
+            idempotency_key=f"reversal:stockmovement:{locked.pk}",
+            note="Pembalikan otomatis karena transaksi diedit",
+        )
+        return record_stock_movement(
+            product=new_product,
+            owner=owner,
+            direction=locked.direction,
+            quantity=new_quantity,
+            source_type=locked.source_type,
+            source_id=locked.source_id,
+            idempotency_key=revision_key,
+            reference=reference or locked.reference,
+            note=note,
+        )
