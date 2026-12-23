@@ -14,7 +14,8 @@ from xhtml2pdf import pisa
 import sweetify
 
 from products.models import Product, Category
-from zetaapp.models import Stock
+from zetaapp.models import StockMovement
+from zetaapp.services.stock import record_stock_movement, reverse_stock_movement
 from .models import Purchase, PurchaseDetail
 
 
@@ -69,7 +70,7 @@ def get_user_instance(user_input):
 def purchase_add_view(request):
     if request.method == 'POST' and request.headers.get('x-requested-with') == 'XMLHttpRequest':
         try:
-            current_user = get_user_instance(request.user)
+            current_user = request.user
 
             data = json.loads(request.body)
             supplier_name = data.get('supplier_name', '').strip() or 'Umum'
@@ -115,15 +116,16 @@ def purchase_add_view(request):
                             raise ValueError("Nama produk baru tidak boleh kosong.")
 
                         existing_product = Product.objects.filter(
-                            name__iexact=product_name
+                            name__iexact=product_name, owner=current_user
                         ).first()
 
                         if existing_product:
                             product_obj = existing_product
                         else:
                             default_category, _ = Category.objects.get_or_create(
-                                name='Uncategorized', 
-                                defaults={'owner': current_user}
+                                name='Uncategorized',
+                                owner=current_user,
+                                defaults={'description': '', 'status': 'ACTIVE'}
                             )
                             product_obj = Product.objects.create(
                                 name=product_name,
@@ -136,7 +138,7 @@ def purchase_add_view(request):
                     else:
                         try:
                             product_obj = Product.objects.get(
-                                id=int(product_id)
+                                id=int(product_id), owner=current_user
                             )
                         except (Product.DoesNotExist, ValueError):
                             raise ValueError(f'Produk dengan ID {product_id} tidak ditemukan.')
@@ -184,7 +186,7 @@ def purchase_add_view(request):
                     total_det = item['total_det']
                     avg_buy_price = item['avg_buy_price']
 
-                    PurchaseDetail.objects.create(
+                    detail = PurchaseDetail.objects.create(
                         purchase=new_purchase,
                         product=product_obj,
                         cost_price=price_float,
@@ -192,13 +194,18 @@ def purchase_add_view(request):
                         total_detail=total_det
                     )
 
-                    # UPDATE STOK OTOMATIS: Barang Keluar (Jual) -> Stok BERKURANG
-                    stock_obj, _ = Stock.objects.get_or_create(
+                    # Barang Keluar (Jual) -> stok berkurang dan tercatat di ledger.
+                    record_stock_movement(
                         product=product_obj,
-                        defaults={"quantity": 0.0}
+                        owner=request.user,
+                        direction=StockMovement.OUT,
+                        quantity=qty_float,
+                        source_type="PURCHASE_DETAIL",
+                        source_id=detail.pk,
+                        idempotency_key=f"purchase-detail:{detail.pk}:initial",
+                        reference=new_purchase.transaction_number,
+                        note="Barang Keluar ke pembeli/pabrik",
                     )
-                    stock_obj.quantity = F("quantity") - qty_float
-                    stock_obj.save()
 
                     # SYNC KE PROFIT MODULE (Profito2)
                     portion = (qty_float / total_qty) if total_qty > 0 else (1.0 / len(processed_items))
@@ -333,15 +340,29 @@ def delete_purchase(request, purchase_id):
     purchase = get_object_or_404(Purchase, id=purchase_id, owner=request.user)
 
     if request.method == "POST":
-        # Kembalikan stok (ditambah kembali)
-        details = PurchaseDetail.objects.filter(purchase=purchase)
+        # Batalkan setiap pergerakan keluar dengan catatan reversal.
+        details = PurchaseDetail.objects.filter(purchase=purchase).select_related("product")
         for detail in details:
-            try:
-                stock_obj = Stock.objects.get(product=detail.product)
-                stock_obj.quantity = F("quantity") + detail.quantity
-                stock_obj.save()
-            except Stock.DoesNotExist:
-                pass
+            movement = StockMovement.objects.filter(
+                source_type="PURCHASE_DETAIL", source_id=detail.pk,
+                owner=request.user, direction=StockMovement.OUT,
+            ).first()
+            if movement:
+                reverse_stock_movement(
+                    movement=movement,
+                    idempotency_key=f"reversal:stockmovement:{movement.pk}",
+                    note=f"Pembatalan transaksi barang keluar {purchase.transaction_number}",
+                )
+            else:
+                # Kompatibilitas transaksi lama sebelum ledger diterapkan.
+                record_stock_movement(
+                    product=detail.product, owner=request.user,
+                    direction=StockMovement.IN, quantity=detail.quantity,
+                    source_type="LEGACY_PURCHASE_DELETE", source_id=detail.pk,
+                    idempotency_key=f"legacy-purchase-delete:{detail.pk}",
+                    reference=purchase.transaction_number,
+                    note="Koreksi pembatalan transaksi lama sebelum ledger",
+                )
 
         details.delete()
         purchase.delete()

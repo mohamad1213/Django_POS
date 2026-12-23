@@ -27,7 +27,8 @@ from django.utils import timezone
 import pandas as pd
 import calendar, json, logging
 from django.forms import modelformset_factory, formset_factory
-from .models import StockIn, Product
+from .models import StockIn, Product, StockMovement
+from .services.stock import record_stock_movement, reverse_stock_movement
 from .forms import ExcelUploadForm, StockInForm
 from sales.models import Sale, SaleDetail
 from .models import Transaksi
@@ -91,13 +92,26 @@ def stockin_create(request):
                 errors.append(f"Baris {idx}: Produk dan jumlah harus diisi.")
                 continue
             try:
-                product = Product.objects.get(id=p_id)
-                StockIn.objects.create(
-                    product=product,
-                    quantity=qty,
-                    reference=ref,
-                    note=note
-                )
+                with transaction.atomic():
+                    product = Product.objects.get(id=p_id, owner=request.user)
+                    stock_in = StockIn.objects.create(
+                        product=product,
+                        quantity=qty,
+                        reference=ref,
+                        note=note,
+                        received_by=request.user,
+                    )
+                    record_stock_movement(
+                        product=product,
+                        owner=request.user,
+                        direction=StockMovement.IN,
+                        quantity=qty,
+                        source_type="STOCKIN",
+                        source_id=stock_in.pk,
+                        idempotency_key=f"stockin:{stock_in.pk}:initial",
+                        reference=ref,
+                        note=note or "Penyesuaian barang masuk manual",
+                    )
             except Product.DoesNotExist:
                 errors.append(f"Baris {idx}: Produk tidak ditemukan.")
 
@@ -154,9 +168,36 @@ def stockin_list(request):
     return render(request, "stok/stockin_list.html", context)
 
 @login_required
+def stock_movement_history(request):
+    movements = (
+        StockMovement.objects
+        .filter(owner=request.user)
+        .select_related("product", "owner")
+        .order_by("-created_at", "-id")
+    )
+    return render(request, "stok/stock_movement_history.html", {
+        "movements": movements,
+        "breadcrumb": {"parent": "Stok Barang", "child": "Riwayat Pergerakan Stok"},
+    })
+
+
+@login_required
 def stockin_delete(request, pk):
-    si = get_object_or_404(StockIn, pk=pk)
+    si = get_object_or_404(StockIn, pk=pk, product__owner=request.user)
     if request.method == "POST":
+        reversed_ids = StockMovement.objects.filter(
+            source_type="REVERSAL"
+        ).values_list("source_id", flat=True)
+        movement = StockMovement.objects.filter(
+            source_type="STOCKIN", source_id=si.pk,
+            owner=request.user, direction=StockMovement.IN,
+        ).exclude(pk__in=reversed_ids).order_by("-id").first()
+        if movement:
+            reverse_stock_movement(
+                movement=movement,
+                idempotency_key=f"reversal:stockmovement:{movement.pk}",
+                note=f"Penghapusan catatan stok masuk #{si.pk}",
+            )
         si.delete()
         messages.success(request, "Data barang masuk berhasil dihapus.")
         return redirect("stockin_list")
@@ -164,11 +205,49 @@ def stockin_delete(request, pk):
 
 @login_required(login_url="/accounts/login/")
 def stockin_update(request, pk):
-    si = get_object_or_404(StockIn, pk=pk)
+    si = get_object_or_404(StockIn, pk=pk, product__owner=request.user)
     if request.method == "POST":
-        form = StockInForm(request.POST, instance=si)
+        form = StockInForm(request.POST, instance=si, user=request.user)
         if form.is_valid():
-            form.save()
+            with transaction.atomic():
+                old_product_id = si.product_id
+                old_quantity = si.quantity
+                updated = form.save(commit=False)
+                updated.product = Product.objects.get(
+                    pk=updated.product_id, owner=request.user
+                )
+                updated.save()
+
+                reversed_ids = StockMovement.objects.filter(
+                    source_type="REVERSAL"
+                ).values_list("source_id", flat=True)
+                movement = StockMovement.objects.filter(
+                    source_type="STOCKIN", source_id=si.pk,
+                    owner=request.user, direction=StockMovement.IN,
+                ).exclude(pk__in=reversed_ids).order_by("-id").first()
+                if movement and (
+                    old_product_id != updated.product_id
+                    or old_quantity != updated.quantity
+                ):
+                    reverse_stock_movement(
+                        movement=movement,
+                        idempotency_key=f"reversal:stockmovement:{movement.pk}",
+                        note=f"Koreksi perubahan catatan stok masuk #{si.pk}",
+                    )
+                    revision = StockMovement.objects.filter(
+                        source_type="STOCKIN", source_id=si.pk,
+                    ).count()
+                    record_stock_movement(
+                        product=updated.product,
+                        owner=request.user,
+                        direction=StockMovement.IN,
+                        quantity=updated.quantity,
+                        source_type="STOCKIN",
+                        source_id=si.pk,
+                        idempotency_key=f"stockin:{si.pk}:revision:{revision}",
+                        reference=updated.reference,
+                        note=updated.note or "Perubahan catatan stok masuk manual",
+                    )
             messages.success(request, "Data barang masuk berhasil diperbarui.")
         else:
             messages.error(request, "Gagal memperbarui data.")

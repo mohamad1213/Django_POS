@@ -31,6 +31,38 @@ class Stock(models.Model):
         return f"{self.product.name}: {self.quantity}"
 
 
+class StockMovement(models.Model):
+    IN = "IN"
+    OUT = "OUT"
+    DIRECTION_CHOICES = [
+        (IN, "Barang Masuk"),
+        (OUT, "Barang Keluar"),
+    ]
+
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="stock_movements")
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="stock_movements")
+    direction = models.CharField(max_length=3, choices=DIRECTION_CHOICES)
+    quantity = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(0.01)])
+    reference = models.CharField(max_length=200, blank=True)
+    source_type = models.CharField(max_length=40)
+    source_id = models.PositiveBigIntegerField()
+    idempotency_key = models.CharField(max_length=160, unique=True)
+    note = models.TextField(blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["owner", "created_at"], name="zetaapp_st_owner_i_1f3a2b_idx"),
+            models.Index(fields=["product", "created_at"], name="zetaapp_st_product_7b2c91_idx"),
+            models.Index(fields=["source_type", "source_id"], name="zetaapp_st_source__e4a1d9_idx"),
+        ]
+
+    def __str__(self):
+        sign = "+" if self.direction == self.IN else "-"
+        return f"{self.product.name} {sign}{self.quantity}"
+
+
 class StockIn(models.Model):
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="stock_in_history")
     quantity = models.DecimalField(max_digits=12, decimal_places=2)
@@ -42,18 +74,6 @@ class StockIn(models.Model):
     def __str__(self):
         return f"IN {self.product.name} x {self.quantity}"
 
-    def save(self, *args, **kwargs):
-        # ketika barang masuk, update stok otomatis
-        with transaction.atomic():
-            stock_obj, created = Stock.objects.select_for_update().get_or_create(
-                product=self.product,
-                defaults={"quantity": 0}
-            )
-            stock_obj.quantity = F("quantity") + self.quantity
-            stock_obj.save()
-            stock_obj.refresh_from_db()
-
-            super().save(*args, **kwargs)
 
 class ExcelUpload(models.Model):
     excel_files = models.FileField()

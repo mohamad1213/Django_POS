@@ -5,6 +5,11 @@ from django.forms import modelformset_factory
 from .models import *
 # forms.py
 class StockInForm(forms.ModelForm):
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            self.fields["product"].queryset = Product.objects.filter(owner=user).order_by("name")
+
     class Meta:
         model = StockIn
         fields = ["product", "quantity", "reference","note" ]

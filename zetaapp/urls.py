@@ -68,6 +68,7 @@ urlpatterns = [
 
     
     
+    path('stok/riwayat/', views.stock_movement_history, name='stock_movement_history'),
     path('stok/', views.stockin_list,name='stockin_list'),
     path('stok/create/', views.stockin_create,name='stockin_create'),
     path("stockin/update/<int:pk>/", views.stockin_update, name="stockin_update"),

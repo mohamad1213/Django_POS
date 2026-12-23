@@ -15,7 +15,8 @@ from xhtml2pdf import pisa
 from django.views import View
 from django.http import JsonResponse
 from django.db.models import Sum, Count, F
-from zetaapp.models import Transaksi, Stock
+from zetaapp.models import Transaksi, StockMovement
+from zetaapp.services.stock import record_stock_movement, reverse_stock_movement
 from django.contrib import messages
 from django.shortcuts import redirect, render, get_object_or_404
 from django.core.files.storage import FileSystemStorage
@@ -191,10 +192,12 @@ def sales_add_view(request):
                             raise ValueError(f'Produk dengan ID {product["id"]} tidak ditemukan.')
 
                     qty = int(product.get('quantity', 1))
+                    if qty <= 0:
+                        raise ValueError("Jumlah barang harus lebih dari nol.")
                     total_prod = float(product.get('total_product', 0.0))
 
                     # 3. Buat SaleDetail
-                    SaleDetail.objects.create(
+                    detail = SaleDetail.objects.create(
                         sale=new_sale,
                         product=product_obj,
                         price=price_float,
@@ -202,14 +205,18 @@ def sales_add_view(request):
                         total_detail=total_prod
                     )
 
-                    # 4. Update Stok: Barang Masuk (Beli) -> Stok BERTAMBAH
-                    # (sebelumnya dikurangi, sisa dari saat modul ini masih "penjualan")
-                    stock_obj, _ = Stock.objects.get_or_create(
+                    # Barang Masuk (Beli) -> stok bertambah dan tercatat di ledger.
+                    record_stock_movement(
                         product=product_obj,
-                        defaults={"quantity": 0}
+                        owner=request.user,
+                        direction=StockMovement.IN,
+                        quantity=qty,
+                        source_type="SALE_DETAIL",
+                        source_id=detail.pk,
+                        idempotency_key=f"sale-detail:{detail.pk}:initial",
+                        reference=new_sale.transaction_number,
+                        note="Barang Masuk dari transaksi pembelian supplier",
                     )
-                    stock_obj.quantity = F("quantity") + qty
-                    stock_obj.save()
 
             # Response sukses jika blok atomic selesai tanpa error
             return JsonResponse({
@@ -294,15 +301,29 @@ def delete_sale(request, sale_id):
     sale = get_object_or_404(Sale, id=sale_id, owner=request.user)
 
     if request.method == "POST":
-        # Kembalikan stok (dikurangi kembali)
-        details = SaleDetail.objects.filter(sale=sale)
+        # Batalkan setiap pergerakan masuk dengan catatan reversal.
+        details = SaleDetail.objects.filter(sale=sale).select_related("product")
         for detail in details:
-            try:
-                stock_obj = Stock.objects.get(product=detail.product)
-                stock_obj.quantity = F("quantity") - detail.quantity
-                stock_obj.save()
-            except Stock.DoesNotExist:
-                pass
+            movement = StockMovement.objects.filter(
+                source_type="SALE_DETAIL", source_id=detail.pk,
+                owner=request.user, direction=StockMovement.IN,
+            ).first()
+            if movement:
+                reverse_stock_movement(
+                    movement=movement,
+                    idempotency_key=f"reversal:stockmovement:{movement.pk}",
+                    note=f"Pembatalan transaksi barang masuk {sale.transaction_number}",
+                )
+            else:
+                # Kompatibilitas transaksi lama sebelum ledger diterapkan.
+                record_stock_movement(
+                    product=detail.product, owner=request.user,
+                    direction=StockMovement.OUT, quantity=detail.quantity,
+                    source_type="LEGACY_SALE_DELETE", source_id=detail.pk,
+                    idempotency_key=f"legacy-sale-delete:{detail.pk}",
+                    reference=sale.transaction_number,
+                    note="Koreksi pembatalan transaksi lama sebelum ledger",
+                )
 
         details.delete()
         sale.delete()
