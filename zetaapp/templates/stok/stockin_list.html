@@ -75,8 +75,13 @@
     <!-- TABLE -->
     <div class="card stok-card">
       <div class="card-hdr">
-        <h6><i class="fas fa-warehouse me-2"></i>Stok Gudang Real-Time</h6>
-        <small class="text-muted"><i class="fas fa-info-circle me-1"></i>Stok = Barang Masuk (Beli) − Barang Keluar (Jual)</small>
+        <div>
+          <h6><i class="fas fa-warehouse me-2"></i>Stok Gudang Real-Time</h6>
+          <small class="text-muted"><i class="fas fa-info-circle me-1"></i>Stok = Barang Masuk (Beli) − Barang Keluar (Jual)</small>
+        </div>
+        <a class="btn btn-outline-primary btn-sm" href="{% url 'stock_movement_history' %}">
+          <i class="fas fa-clock-rotate-left me-1"></i> Riwayat Stok
+        </a>
       </div>
       <div class="card-body p-0">
         {% if stock_data %}
