@@ -74,18 +74,6 @@ class StockIn(models.Model):
     def __str__(self):
         return f"IN {self.product.name} x {self.quantity}"
 
-    def save(self, *args, **kwargs):
-        # ketika barang masuk, update stok otomatis
-        with transaction.atomic():
-            stock_obj, created = Stock.objects.select_for_update().get_or_create(
-                product=self.product,
-                defaults={"quantity": 0}
-            )
-            stock_obj.quantity = F("quantity") + self.quantity
-            stock_obj.save()
-            stock_obj.refresh_from_db()
-
-            super().save(*args, **kwargs)
 
 class ExcelUpload(models.Model):
     excel_files = models.FileField()
