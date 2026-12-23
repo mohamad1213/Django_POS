@@ -31,6 +31,38 @@ class Stock(models.Model):
         return f"{self.product.name}: {self.quantity}"
 
 
+class StockMovement(models.Model):
+    IN = "IN"
+    OUT = "OUT"
+    DIRECTION_CHOICES = [
+        (IN, "Barang Masuk"),
+        (OUT, "Barang Keluar"),
+    ]
+
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="stock_movements")
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="stock_movements")
+    direction = models.CharField(max_length=3, choices=DIRECTION_CHOICES)
+    quantity = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(0.01)])
+    reference = models.CharField(max_length=200, blank=True)
+    source_type = models.CharField(max_length=40)
+    source_id = models.PositiveBigIntegerField()
+    idempotency_key = models.CharField(max_length=160, unique=True)
+    note = models.TextField(blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["owner", "created_at"]),
+            models.Index(fields=["product", "created_at"]),
+            models.Index(fields=["source_type", "source_id"]),
+        ]
+
+    def __str__(self):
+        sign = "+" if self.direction == self.IN else "-"
+        return f"{self.product.name} {sign}{self.quantity}"
+
+
 class StockIn(models.Model):
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="stock_in_history")
     quantity = models.DecimalField(max_digits=12, decimal_places=2)
