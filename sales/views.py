@@ -192,6 +192,8 @@ def sales_add_view(request):
                             raise ValueError(f'Produk dengan ID {product["id"]} tidak ditemukan.')
 
                     qty = int(product.get('quantity', 1))
+                    if qty <= 0:
+                        raise ValueError("Jumlah barang harus lebih dari nol.")
                     total_prod = float(product.get('total_product', 0.0))
 
                     # 3. Buat SaleDetail
